@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:siso_project/src/core/errors/siso_exceptions.dart';
+import 'package:siso_project/src/core/theme/siso_theme.dart';
 import 'package:siso_project/src/features/auth/domain/auth_user.dart';
 import 'package:siso_project/src/features/auth/providers/auth_provider.dart';
 import 'package:siso_project/src/features/forum/data/forum_repository.dart';
@@ -131,7 +132,8 @@ void main() {
         authRepositoryProvider.overrideWithValue(FakeAuthRepository()..restoredUser = user),
         profileRepositoryProvider.overrideWithValue(FakeProfileRepository()),
       ],
-      child: MaterialApp(home: home),
+      // Dùng theme thật của app: theme làm FilledButton rộng vô hạn từng làm mất nút "Đăng".
+      child: MaterialApp(theme: buildSisoTheme(), home: home),
     ));
     await tester.pumpAndSettle();
   }
