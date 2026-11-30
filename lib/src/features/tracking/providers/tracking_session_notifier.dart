@@ -5,6 +5,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../../../core/errors/siso_exceptions.dart';
+import '../../map/domain/h3_boundary.dart';
+import '../../map/domain/hex_cell.dart';
+import '../../map/providers/map_state_notifier.dart';
 import '../data/device_telemetry_source.dart';
 import '../data/pause_reminder.dart';
 import '../data/replay_telemetry_source.dart';
@@ -53,9 +56,17 @@ class RunState {
     this.paused = false,
     this.autoPaused = false,
     this.pauseExpiring = false,
+    this.claimedCount,
+    this.claimNote,
   });
 
   final TrackingStatus status;
+
+  /// Số ô đã chiếm khi Phiên kết thúc bằng Vòng khép; null nếu chỉ là Chạy tự do.
+  final int? claimedCount;
+
+  /// Có Vòng khép nhưng server không cho chiếm (lý do, tiếng Việt); km vẫn được cộng như Chạy tự do.
+  final String? claimNote;
   final String? sessionId;
 
   /// Tạm dừng: Phiên chạy vẫn mở ([status] = tracking) nhưng không gửi Cửa sổ, không tính thời gian, quãng đường.
@@ -106,8 +117,12 @@ class RunState {
     bool? paused,
     bool? autoPaused,
     bool? pauseExpiring,
+    int? claimedCount,
+    String? claimNote,
   }) =>
       RunState(
+        claimedCount: claimedCount ?? this.claimedCount,
+        claimNote: claimNote ?? this.claimNote,
         paused: paused ?? this.paused,
         autoPaused: autoPaused ?? this.autoPaused,
         pauseExpiring: pauseExpiring ?? this.pauseExpiring,
@@ -135,6 +150,8 @@ class TrackingSessionNotifier extends StateNotifier<RunState> {
     DateTime Function()? clock,
     this.pauseReminderAfter = defaultPauseReminderAfter,
     this.pauseAutoFinishAfter = defaultPauseAutoFinishAfter,
+    this.loopBoundary,
+    this.arenaOf,
   })  : _source = source,
         _repository = repository,
         _reminder = reminder,
@@ -147,6 +164,12 @@ class TrackingSessionNotifier extends StateNotifier<RunState> {
   final DateTime Function() _clock;
   final Duration pauseReminderAfter;
   final Duration pauseAutoFinishAfter;
+
+  /// Đường biên Vòng khép từ Đường chạy (null nếu chưa khép). Không truyền thì mọi Phiên là Chạy tự do.
+  final Future<List<String>?> Function(List<LatLng> route)? loopBoundary;
+
+  /// Đấu trường chứa các ô biên (gửi kèm claim-loop); null thì server xét khu thi đấu mặc định.
+  final String? Function(List<String> cells)? arenaOf;
 
   /// Hẹn giờ nhắc (25') và tự kết thúc (30') của lần Tạm dừng hiện tại.
   final _pauseTimers = <Timer>[];
@@ -289,6 +312,7 @@ class TrackingSessionNotifier extends StateNotifier<RunState> {
         state = state.copyWith(status: TrackingStatus.idle);
         return;
       }
+      if (await _tryClaimLoop(sessionId)) return;
       try {
         final km = await _repository.finishSession(sessionId);
         if (mounted) state = state.copyWith(status: TrackingStatus.idle, addedKm: km);
@@ -317,6 +341,33 @@ class TrackingSessionNotifier extends StateNotifier<RunState> {
       _stopping = false;
       // Giữ cờ Tạm dừng tới lúc có kết quả để màn hình không nháy lại giao diện đang chạy.
       if (mounted && state.paused) state = state.copyWith(paused: false, autoPaused: false, pauseExpiring: false);
+    }
+  }
+
+  /// Đường chạy khép vòng thì gọi claim-loop (chiếm đất + cộng km). Trả true nếu đã chiếm xong;
+  /// false (chưa khép, hoặc server không cho chiếm) thì kết thúc như Chạy tự do.
+  Future<bool> _tryClaimLoop(String sessionId) async {
+    final boundaryOf = loopBoundary;
+    if (boundaryOf == null) return false;
+    state = state.copyWith(status: TrackingStatus.evaluatingLoop);
+    try {
+      final boundary = await boundaryOf(state.route);
+      if (boundary == null || !mounted) return false;
+      final result = await _repository.claimLoop(sessionId, boundary, arenaId: arenaOf?.call(boundary));
+      if (!mounted) return true;
+      state = state.copyWith(status: TrackingStatus.idle, addedKm: result.addedKm, claimedCount: result.claimedCount);
+      return true;
+    } on SisoException catch (e) {
+      // Vòng tự cắt, ngoài Đấu trường, lệch vệt GPS...: Phiên vẫn ACTIVE nên finish cộng km bình thường.
+      if (mounted) state = state.copyWith(claimNote: e.message);
+      return false;
+    } catch (_) {
+      return false; // lỗi mạng / H3: không chiếm, vẫn finish để giữ km
+    } finally {
+      // Không chiếm được: trả về tracking để phần finish phía sau chạy như Chạy tự do.
+      if (mounted && state.status == TrackingStatus.evaluatingLoop) {
+        state = state.copyWith(status: TrackingStatus.tracking);
+      }
     }
   }
 
@@ -425,5 +476,18 @@ final trackingSessionNotifierProvider =
     source: ref.watch(telemetryWindowSourceProvider),
     repository: ref.watch(telemetryRepositoryProvider),
     reminder: ref.watch(pauseReminderProvider),
+    loopBoundary: loopBoundaryInIsolate,
+    arenaOf: (cells) => arenaOfCells(ref.read(mapStateNotifierProvider), cells),
   );
 });
+
+/// Đấu trường chứa nhiều ô biên nhất (theo ô đã tải trên Bản đồ); null nếu không ô nào thuộc Đấu trường.
+String? arenaOfCells(Map<String, HexCell> hexes, List<String> cells) {
+  final counts = <String, int>{};
+  for (final cell in cells) {
+    final arena = hexes[cell]?.arenaId;
+    if (arena != null) counts[arena] = (counts[arena] ?? 0) + 1;
+  }
+  if (counts.isEmpty) return null;
+  return counts.entries.reduce((a, b) => b.value > a.value ? b : a).key;
+}

@@ -11,9 +11,13 @@ class HexCell {
     required this.color,
     required this.shieldHp,
     required this.boundary,
+    this.arenaId,
   });
 
   final String h3Index;
+
+  /// Đấu trường chứa ô; `null` với ô ngoài Đấu trường (hoặc ô giả của bảng đo).
+  final String? arenaId;
 
   /// `null` nghĩa là ô trung lập, chưa trường nào chiếm.
   final String? universityId;
@@ -34,6 +38,7 @@ class HexCell {
         color: color ?? this.color,
         shieldHp: shieldHp ?? this.shieldHp,
         boundary: boundary,
+        arenaId: arenaId,
       );
 }
 

@@ -3,6 +3,7 @@ import 'package:h3_flutter/h3_flutter.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../../../core/constants/app_constants.dart';
+import '../../tracking/domain/loop_boundary.dart';
 
 /// Tính ranh giới cho cả lô ô H3 (chuỗi hex) → danh sách đỉnh lat/lng.
 /// Ô không hợp lệ bị bỏ khỏi kết quả.
@@ -48,6 +49,26 @@ Future<String> latLngToCell(LatLng point, {int? resolution}) => compute(
 String _latLngToCellSync((double, double, int) args) {
   final (lat, lng, res) = args;
   return _h3.geoToH3(GeoCoord(lat: lat, lon: lng), res).toRadixString(16);
+}
+
+/// Đường biên Vòng khép (ô H3 theo thứ tự chạy qua) từ Đường chạy; null nếu chưa khép.
+/// Chạy trong Isolate phụ (vài trăm điểm GPS).
+Future<List<String>?> loopBoundaryInIsolate(List<LatLng> route) async {
+  if (route.length < minLoopCells) return null;
+  return compute(
+    _loopBoundarySync,
+    ([for (final p in route) (p.latitude, p.longitude)], AppConstants.h3Resolution),
+    debugLabel: 'h3_loop_boundary',
+  );
+}
+
+List<String>? _loopBoundarySync((List<(double, double)>, int) args) {
+  final (points, res) = args;
+  final cells = [for (final (lat, lng) in points) _h3.geoToH3(GeoCoord(lat: lat, lon: lng), res).toRadixString(16)];
+  return findLoop(
+    cells,
+    (a, b) => _h3.h3IndexesAreNeighbors(BigInt.parse(a, radix: 16), BigInt.parse(b, radix: 16)),
+  );
 }
 
 /// Sinh [count] ô H3 res 10 quanh [center], xếp theo vòng từ trong ra ngoài, kèm ranh giới.
