@@ -102,6 +102,8 @@ class _PostEditorScreenState extends ConsumerState<PostEditorScreen> {
             padding: const EdgeInsets.only(right: 12),
             child: FilledButton(
               key: const Key('post_save'),
+              // Theme cho FilledButton rộng hết khung (Size.fromHeight); trên AppBar phải đặt cỡ riêng, không thì nút biến mất.
+              style: FilledButton.styleFrom(minimumSize: const Size(72, 40)),
               onPressed: _saving ? null : _save,
               child: _saving
                   ? const SizedBox.square(
