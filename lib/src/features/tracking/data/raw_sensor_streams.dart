@@ -1,3 +1,5 @@
+import 'dart:collection';
+
 import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:sensors_plus/sensors_plus.dart';
@@ -31,6 +33,31 @@ class GpsReading {
   final double speedMps;
   final bool isMocked;
   final DateTime timestamp;
+}
+
+/// Đưa giờ mẫu gia tốc về giờ thật (cùng mốc với giờ GPS).
+///
+/// sensors_plus trên iOS đổi giờ cảm biến (tính từ lúc bật máy, không đếm lúc máy ngủ) sang giờ thật
+/// bằng một độ lệch tính MỘT lần, nên mẫu gia tốc trễ dần so với GPS: đo thực địa 30/11 trễ 3–5 phút.
+/// Khi đó cửa sổ không có điểm GPS (ERR_203, "Đang tìm tín hiệu vệ tinh"), tốc độ GPS cũ ghép với dáng
+/// chạy mới (ERR_202 nhầm) và Đường chạy mất đoạn cuối.
+///
+/// Độ lệch = giờ nhận trừ giờ cảm biến, lấy nhỏ nhất trong các mẫu nhận được [window] gần nhất: bỏ được độ trễ khi mẫu
+/// về dồn cục, mà vẫn bám theo khi độ lệch tăng vì máy ngủ. Giữ nguyên khoảng cách giữa các mẫu.
+class SensorClock {
+  SensorClock({this.window = const Duration(seconds: 1)});
+
+  final Duration window;
+  final _recent = ListQueue<(DateTime, Duration)>();
+
+  DateTime toWallClock(DateTime sensor, DateTime now) {
+    _recent.addLast((now, now.difference(sensor)));
+    while (now.difference(_recent.first.$1) > window) {
+      _recent.removeFirst();
+    }
+    final offset = _recent.map((e) => e.$2).reduce((a, b) => a < b ? a : b);
+    return sensor.add(offset);
+  }
 }
 
 /// Luồng cảm biến thô (không lọc, không gom cửa sổ). Dùng cho màn Ghi log (issue #8)
@@ -77,10 +104,12 @@ class DeviceSensorStreams implements RawSensorStreams {
   final Duration accelPeriod;
 
   @override
-  Stream<AccelReading> accelerometer() =>
-      accelerometerEventStream(samplingPeriod: accelPeriod).map(
-        (e) => AccelReading(x: e.x, y: e.y, z: e.z, timestamp: e.timestamp),
-      );
+  Stream<AccelReading> accelerometer() {
+    final clock = SensorClock(); // mỗi lần nghe một đồng hồ riêng
+    return accelerometerEventStream(samplingPeriod: accelPeriod).map(
+      (e) => AccelReading(x: e.x, y: e.y, z: e.z, timestamp: clock.toWallClock(e.timestamp, DateTime.now())),
+    );
+  }
 
   @override
   Stream<GpsReading> gps() => Geolocator.getPositionStream(

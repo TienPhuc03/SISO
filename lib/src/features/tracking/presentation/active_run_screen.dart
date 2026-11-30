@@ -54,8 +54,10 @@ class _ActiveRunScreenState extends ConsumerState<ActiveRunScreen> {
   }
 
   void _onRunChanged(RunState? previous, RunState next) {
-    final wasRunning = previous?.status == TrackingStatus.tracking;
-    final running = next.status == TrackingStatus.tracking;
+    // Đang xét Vòng khép vẫn tính là đang chạy: không reset đồng hồ khi claim-loop xong / thất bại.
+    bool active(TrackingStatus? s) => s == TrackingStatus.tracking || s == TrackingStatus.evaluatingLoop;
+    final wasRunning = active(previous?.status);
+    final running = active(next.status);
     if (!wasRunning && running) {
       _ticker?.cancel();
       setState(() {
@@ -82,12 +84,19 @@ class _ActiveRunScreenState extends ConsumerState<ActiveRunScreen> {
       HapticFeedback.heavyImpact();
       Future.delayed(const Duration(milliseconds: 300), HapticFeedback.heavyImpact);
     }
+    if (previous?.claimedCount == null && (next.claimedCount ?? 0) > 0) {
+      // Chiếm đất thành công: rung 3 nhịp, khác kiểu rung khi bị loại.
+      HapticFeedback.vibrate();
+      Future.delayed(const Duration(milliseconds: 250), HapticFeedback.heavyImpact);
+      Future.delayed(const Duration(milliseconds: 500), HapticFeedback.heavyImpact);
+    }
   }
 
   void _tick() {
     if (!mounted) return;
     final run = ref.read(trackingSessionNotifierProvider);
-    if (run.paused) return; // Tạm dừng: không tính thời gian, quãng đường, Nhịp bước
+    // Tạm dừng hoặc đang xét Vòng khép: không tính thời gian, quãng đường, Nhịp bước
+    if (run.paused || run.status != TrackingStatus.tracking) return;
     setState(() {
       _seconds++;
       if (!run.gpsSearching) _km += run.speedKmh / 3600;
@@ -112,6 +121,8 @@ class _ActiveRunScreenState extends ConsumerState<ActiveRunScreen> {
         seconds: _seconds,
         startedAt: _startedAt ?? DateTime.now(),
         avgCadence: _cadenceCount == 0 ? null : (_cadenceSum / _cadenceCount).round(),
+        claimedCount: run.claimedCount,
+        claimNote: run.claimNote,
       );
     }
 
@@ -712,12 +723,21 @@ class _RejectedScreen extends StatelessWidget {
 
 /// Tổng kết Phiên chạy hợp lệ. Km là số server đã cộng; thời gian, pace, nhịp bước đo trên máy.
 class _SummaryScreen extends ConsumerWidget {
-  const _SummaryScreen({required this.km, required this.seconds, required this.startedAt, this.avgCadence});
+  const _SummaryScreen({
+    required this.km,
+    required this.seconds,
+    required this.startedAt,
+    this.avgCadence,
+    this.claimedCount,
+    this.claimNote,
+  });
 
   final double km;
   final int seconds;
   final DateTime startedAt;
   final int? avgCadence;
+  final int? claimedCount;
+  final String? claimNote;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -779,6 +799,33 @@ class _SummaryScreen extends ConsumerWidget {
                   ],
                 ),
                 const SizedBox(height: 16),
+                if ((claimedCount ?? 0) > 0) ...[
+                  Container(
+                    key: const Key('summary_claimed'),
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(color: SisoColors.primary, borderRadius: BorderRadius.circular(16)),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.hexagon, color: Colors.white, size: 26),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text('Bạn đã chiếm thành công $claimedCount ô đất',
+                              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Colors.white)),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                ] else if (claimNote != null) ...[
+                  Container(
+                    key: const Key('summary_claim_note'),
+                    padding: const EdgeInsets.all(12),
+                    decoration: sisoCard(radius: 16),
+                    child: Text('Chưa chiếm được đất: $claimNote',
+                        style: const TextStyle(fontSize: 12.5, height: 1.35, color: SisoColors.body)),
+                  ),
+                  const SizedBox(height: 10),
+                ],
                 Container(
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(

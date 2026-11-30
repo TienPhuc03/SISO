@@ -131,7 +131,7 @@ cd admin && npm test     # tự kiểm bản đồ Lãnh thổ
 
 #### 4. Chiếm đất & Realtime
 * Chạy khép vòng ở Đấu trường cùng Cụm → Ô đất bên trong đổi màu Trường; máy thứ hai thấy đổi màu qua WebSocket (< 300 ms). Đấu trường Cụm khác trả `ERR_306`.
-* Lưu ý: app Flutter hiện chưa gọi `claim-loop` (mọi Phiên chạy kết thúc như Chạy tự do); thử bằng Swagger theo [`docs/test_swagger_module2.md`](docs/test_swagger_module2.md).
+* App Flutter gọi `claim-loop` khi bấm Kết thúc nếu Đường chạy khép vòng (`findLoop`: ô cuối trùng/liền kề ô đầu, ≥ 4 ô, không đi lại ô cũ; hình gì cũng được); không khép hoặc server từ chối thì kết thúc như Chạy tự do. Thử bằng Swagger theo [`docs/test_swagger_module2.md`](docs/test_swagger_module2.md).
 
 #### 5. Diễn đàn
 * Tab **Diễn đàn**: đăng bài kèm ảnh và Phiên chạy, Tym, bình luận, báo cáo; admin xử lý báo cáo trên web admin.

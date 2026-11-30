@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:siso_project/src/core/errors/siso_exceptions.dart';
 import 'package:siso_project/src/features/tracking/data/pause_reminder.dart';
 import 'package:siso_project/src/features/tracking/data/telemetry_repository.dart';
@@ -62,6 +63,25 @@ class FakeRepository extends TelemetryRepository {
     calls.add('finish:$sessionId');
     final next = finishResponse;
     if (next is double) return next;
+    throw next;
+  }
+
+  /// Kết quả của claim-loop: số ô đã chiếm, hoặc lỗi để ném.
+  Object claimResponse = 3;
+  final claimedBoundaries = <List<String>>[];
+  final claimedArenas = <String?>[];
+
+  @override
+  Future<({int claimedCount, double addedKm})> claimLoop(
+    String sessionId,
+    List<String> boundary, {
+    String? arenaId,
+  }) async {
+    calls.add('claim:$sessionId');
+    claimedBoundaries.add(boundary);
+    claimedArenas.add(arenaId);
+    final next = claimResponse;
+    if (next is int) return (claimedCount: next, addedKm: 0.44);
     throw next;
   }
 }
@@ -596,6 +616,77 @@ void main() {
 
       expect(reminder.shows, 0);
       expect(repo.calls, isEmpty);
+    });
+  });
+
+  group('Vòng khép chiếm đất', () {
+    const loop = ['a', 'b', 'c', 'd'];
+    late List<List<LatLng>> routesSeen;
+
+    TrackingSessionNotifier withLoop(List<String>? boundary) {
+      routesSeen = [];
+      return TrackingSessionNotifier(
+        source: source,
+        repository: repo,
+        loopBoundary: (route) async {
+          routesSeen.add(route);
+          return boundary;
+        },
+        arenaOf: (cells) => 'arena-sala',
+      );
+    }
+
+    Future<void> runAndStop(TrackingSessionNotifier n) async {
+      repo.responses.add(_ok(key: 'k1'));
+      n.startRun();
+      source.pos.add(const GpsFix(lat: 10.77, lng: 106.72, timestampMs: 0, accuracy: 5));
+      source.win.add(_window);
+      await Future<void>.delayed(Duration.zero);
+      await n.flush();
+      await n.stopRun();
+    }
+
+    test('Đường chạy khép vòng: gọi claim-loop (không gọi finish), báo số ô đã chiếm', () async {
+      final n = withLoop(loop);
+      await runAndStop(n);
+
+      expect(repo.calls, ['verify', 'claim:sess-1']);
+      expect(repo.claimedBoundaries.single, loop);
+      expect(repo.claimedArenas.single, 'arena-sala');
+      expect(routesSeen.single, [const LatLng(10.77, 106.72)]);
+      expect(n.state.status, TrackingStatus.idle);
+      expect(n.state.claimedCount, 3);
+      expect(n.state.addedKm, 0.44);
+    });
+
+    test('chưa khép vòng: kết thúc như Chạy tự do', () async {
+      final n = withLoop(null);
+      await runAndStop(n);
+
+      expect(repo.calls, ['verify', 'finish:sess-1']);
+      expect(n.state.claimedCount, isNull);
+      expect(n.state.addedKm, 1.5);
+    });
+
+    test('server không cho chiếm (ERR_302): vẫn finish cộng km, giữ lý do để hiện', () async {
+      repo.claimResponse = const SisoException(code: 'ERR_302', message: 'SELF_INTERSECT: Đường biên tự cắt.');
+      final n = withLoop(loop);
+      await runAndStop(n);
+
+      expect(repo.calls, ['verify', 'claim:sess-1', 'finish:sess-1']);
+      expect(n.state.status, TrackingStatus.idle);
+      expect(n.state.claimedCount, isNull);
+      expect(n.state.addedKm, 1.5);
+      expect(n.state.claimNote, contains('SELF_INTERSECT'));
+    });
+
+    test('lỗi mạng khi claim: vẫn finish', () async {
+      repo.claimResponse = DioException(requestOptions: RequestOptions());
+      final n = withLoop(loop);
+      await runAndStop(n);
+
+      expect(repo.calls, ['verify', 'claim:sess-1', 'finish:sess-1']);
+      expect(n.state.addedKm, 1.5);
     });
   });
 }

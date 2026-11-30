@@ -59,6 +59,7 @@ class MapStateNotifier extends StateNotifier<Map<String, HexCell>> {
         color: parseHexColor(row['hexColor']),
         shieldHp: (row['shieldHp'] as num?)?.toInt() ?? 100,
         boundary: boundary,
+        arenaId: row['arenaId'] as String?,
       );
     }
     // Giữ các ô đã thêm trước đó (vd. ô giả của bảng đo hiệu năng) nếu tải xong muộn hơn.

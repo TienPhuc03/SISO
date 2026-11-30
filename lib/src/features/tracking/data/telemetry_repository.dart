@@ -46,6 +46,28 @@ class TelemetryRepository {
       rethrow;
     }
   }
+
+  /// Khép vòng chiếm đất (thay cho [finishSession]): server cộng km và chiếm các ô.
+  /// Trả số ô đã chiếm và km đã cộng. Lỗi ném như [verifyWindow].
+  Future<({int claimedCount, double addedKm})> claimLoop(
+    String sessionId,
+    List<String> boundary, {
+    String? arenaId,
+  }) async {
+    try {
+      final response = await ApiClient.dio.post('/api/v1/turf/claim-loop', data: {
+        'sessionId': sessionId,
+        'boundaryH3Indexes': boundary,
+        if (arenaId != null) 'arenaId': arenaId,
+      });
+      final data = (response.data as Map)['data'] as Map;
+      return (claimedCount: (data['claimedCount'] as num).toInt(), addedKm: (data['addedKm'] as num).toDouble());
+    } on DioException catch (e) {
+      final error = parseErrorBody(e.response?.data);
+      if (error != null) throw error;
+      rethrow;
+    }
+  }
 }
 
 /// HMAC-SHA256 (hex) của body. Phải khớp `signBody` ở `backend/.../telemetry-signature.ts`.
