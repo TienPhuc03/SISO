@@ -62,13 +62,14 @@ describe('buildSeedPlan', () => {
 describe('arenas.geojson trong repo', () => {
   const plan = buildSeedPlan(loadArenaFeatures());
 
-  it('4 Đấu trường Bình Thạnh (Cụm NORTH) và 3 Đấu trường mỗi Cụm còn lại; mỗi cái có ô, dưới trần 150 ô/vòng claim', () => {
+  it('5 Đấu trường Bình Thạnh (Cụm NORTH) và 3 Đấu trường mỗi Cụm còn lại; mỗi cái có ô, dưới trần 150 ô/vòng claim', () => {
     const byCluster = (c: string) => plan.filter((a) => a.cluster === c).map((a) => a.name);
     expect(byCluster('NORTH')).toEqual([
       'Khu Đô Thị Sala',
       'Công Viên Landmark 81',
       'Khu Vực Bờ Kè Thanh Đa',
       'Cụm Đại Học Bình Thạnh (Khu D2)',
+      'Khu Vực Bùi Đình Túy',
     ]);
     for (const c of ['THU_DUC', 'CENTRAL', 'SOUTH']) expect(byCluster(c)).toHaveLength(3);
     for (const a of plan) {

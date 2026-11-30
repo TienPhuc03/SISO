@@ -1469,6 +1469,42 @@
           ]
         ]
       }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Khu Vực Bùi Đình Túy",
+        "description": "Khu dân cư quanh Bùi Đình Túy, giữa Chu Văn An - Bạch Đằng - Đinh Bộ Lĩnh - Phan Văn Trị (Đấu trường test của nhóm)",
+        "source": "Hình chữ nhật bao các tuyến đường quanh OSM way/286342004, way/599650448, way/33103470 (Bùi Đình Tuý)",
+        "cluster": "NORTH"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              106.6965,
+              10.802
+            ],
+            [
+              106.7105,
+              10.802
+            ],
+            [
+              106.7105,
+              10.8125
+            ],
+            [
+              106.6965,
+              10.8125
+            ],
+            [
+              106.6965,
+              10.802
+            ]
+          ]
+        ]
+      }
     }
   ]
 }
