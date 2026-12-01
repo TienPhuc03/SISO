@@ -19,6 +19,17 @@ describe('LeaderboardService', () => {
     expect(query.mock.calls[0][1]).toEqual(['NORTH']);
   });
 
+  it('top người chạy: chỉ tên hiển thị + km, không email, bỏ người bị cấm / admin, mặc định 3 người', async () => {
+    const query = jest.fn().mockResolvedValue([]);
+    await setup(query).getTopRunners('uni-1');
+    const [sql, params] = query.mock.calls[0];
+    expect(sql).not.toMatch(/email/);
+    expect(sql).toContain('banned_until');
+    expect(sql).toContain("role = 'user'");
+    expect(sql).toContain('ORDER BY personal_km DESC');
+    expect(params).toEqual(['uni-1', 3]);
+  });
+
   it('Đại sảnh Danh vọng lọc theo Cụm', async () => {
     const query = jest.fn().mockResolvedValue([]);
     await setup(query).getHallOfFame('SOUTH');

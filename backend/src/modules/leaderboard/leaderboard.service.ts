@@ -19,6 +19,23 @@ export class LeaderboardService {
   }
 
   /**
+   * Top [limit] Sinh viên đóng góp nhiều km nhất cho một Trường trong Mùa giải (Km cá nhân về 0 khi đóng Mùa).
+   * Chỉ trả tên hiển thị và km: không email, không id. Bỏ tài khoản đang bị cấm và admin.
+   */
+  async getTopRunners(universityId: string, limit = 3): Promise<{ displayName: string; km: number }[]> {
+    return this.dataSource.query(
+      `SELECT COALESCE(NULLIF(trim(display_name), ''), 'Sinh viên ẩn danh') AS "displayName",
+              round(personal_km::numeric, 2)::float AS km
+       FROM public.users
+       WHERE university_id = $1 AND personal_km > 0 AND role = 'user'
+         AND (banned_until IS NULL OR banned_until < now())
+       ORDER BY personal_km DESC, created_at
+       LIMIT $2`,
+      [universityId, limit],
+    );
+  }
+
+  /**
    * Mùa giải đang mở (số lớn nhất, như cron close_finished_season), hoặc null nếu không có.
    * ends_at = 00:00 ngày sau end_date giờ Việt Nam, tức hết ngày end_date.
    */
