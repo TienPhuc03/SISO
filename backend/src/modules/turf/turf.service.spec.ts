@@ -1,7 +1,7 @@
 import { NotFoundException } from '@nestjs/common';
 import * as h3 from 'h3-js';
 import { Repository } from 'typeorm';
-import { TurfService, NEUTRAL_HEX_COLOR, UPSERT_CLAIMED_HEXES_SQL } from './turf.service';
+import { TurfService, NEUTRAL_HEX_COLOR, LOCK_HEXES_SQL, WRITE_LOOP_EFFECTS_SQL } from './turf.service';
 import { H3Hexagon } from '../../entities/h3-hexagon.entity';
 import { University } from '../../entities/university.entity';
 import { User } from '../../entities/user.entity';
@@ -151,6 +151,7 @@ describe('TurfService: đọc bản đồ (getArenaHexagons, getArenas)', () => 
         id: ARENA_ID,
         name: 'Công Viên Landmark 81',
         description: 'Ven sông',
+        clusterCode: null,
         hexCount: 25,
         boundary,
       });
@@ -186,7 +187,7 @@ describe('TurfService: claimLoop', () => {
   const activeSession = { id: SESSION_ID, user_id: USER_ID, status: 'ACTIVE', distance_meters: 1500 };
 
   let tx: { findOne: jest.Mock; find: jest.Mock; query: jest.Mock; increment: jest.Mock; update: jest.Mock };
-  let gateway: { broadcastHexClaimed: jest.Mock };
+  let gateway: { broadcastHexClaimed: jest.Mock; broadcastLeaderboardChanged: jest.Mock; broadcastTurfNotification: jest.Mock };
   let service: TurfService;
   let arenaRepo: { findOne: jest.Mock; manager: { query: jest.Mock } };
 
@@ -202,7 +203,7 @@ describe('TurfService: claimLoop', () => {
       increment: jest.fn(),
       update: jest.fn(),
     };
-    gateway = { broadcastHexClaimed: jest.fn() };
+    gateway = { broadcastHexClaimed: jest.fn(), broadcastLeaderboardChanged: jest.fn(), broadcastTurfNotification: jest.fn() };
     const hexRepo = { manager: { transaction: jest.fn((work) => work(tx)) } };
     service = new TurfService(
       hexRepo as unknown as Repository<H3Hexagon>,
@@ -247,18 +248,37 @@ describe('TurfService: claimLoop', () => {
     });
   });
 
-  it('ghi cả lô ô bằng một câu lệnh, ô đã sắp xếp', async () => {
+  it('khoá ô theo thứ tự rồi ghi cả lô bằng một câu lệnh; ô trung lập được Chiếm, Độ bền 100', async () => {
     await service.claimLoop(USER_ID, dto);
 
-    expect(tx.query).toHaveBeenCalledTimes(1);
-    expect(tx.query).toHaveBeenCalledWith(UPSERT_CLAIMED_HEXES_SQL, [[a, b, c], ARENA_ID, HUTECH_ID]);
+    expect(tx.query).toHaveBeenCalledWith(LOCK_HEXES_SQL, [[a, b, c]]);
+    expect(tx.query).toHaveBeenCalledWith(WRITE_LOOP_EFFECTS_SQL, [
+      [a, b, c], ARENA_ID, [HUTECH_ID, HUTECH_ID, HUTECH_ID], [100, 100, 100], [true, true, true],
+    ]);
+  });
+
+  it('Ô của Trường khác: Công phá -25, giữ chủ cũ, báo Hộp thư Trường đó, không chiếm ngay', async () => {
+    const UEF_ID = '55555555-5555-4555-8555-555555555555';
+    tx.query.mockImplementation(async (sql: string) =>
+      sql === LOCK_HEXES_SQL ? [{ h3_index: a, owner_university_id: UEF_ID, shield_hp: 100 }] : [],
+    );
+
+    const res = await service.claimLoop(USER_ID, dto);
+
+    expect(tx.query).toHaveBeenCalledWith(WRITE_LOOP_EFFECTS_SQL, [
+      [a, b, c], ARENA_ID, [UEF_ID, HUTECH_ID, HUTECH_ID], [75, 100, 100], [false, true, true],
+    ]);
+    expect(res).toMatchObject({ claimedCount: 2, siegedCount: 1, claimedHexes: [b, c] });
+    const notice = tx.query.mock.calls.find(([sql]) => String(sql).includes('turf_notifications'));
+    expect(notice?.[1]).toEqual(expect.arrayContaining([UEF_ID, 'SIEGED', 1]));
+    expect(gateway.broadcastHexClaimed.mock.calls[0][0].siegedHexes).toEqual([{ h3Index: a, shieldHp: 75 }]);
   });
 
   it('không gửi arenaId thì truyền null để giữ Đấu trường sẵn có của ô', async () => {
     await service.claimLoop(USER_ID, { ...dto, arenaId: undefined });
 
-    expect(tx.query.mock.calls[0][1][1]).toBeNull();
-    expect(UPSERT_CLAIMED_HEXES_SQL).toContain('COALESCE(EXCLUDED.arena_id');
+    expect(tx.query.mock.calls.find(([sql]) => sql === WRITE_LOOP_EFFECTS_SQL)[1][1]).toBeNull();
+    expect(WRITE_LOOP_EFFECTS_SQL).toContain('COALESCE(EXCLUDED.arena_id');
   });
 
   it('Km lấy từ quãng đường của Phiên chạy và đóng phiên', async () => {
@@ -304,7 +324,8 @@ describe('TurfService: claimLoop', () => {
       universityId: HUTECH_ID,
       universityCode: 'HUTECH',
       hexColor: '#FFCC00',
-      claimedHexes: [c, a, b],
+      claimedHexes: [a, b, c],
+      siegedHexes: [],
       arenaId: ARENA_ID,
       claimedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/),
     });
@@ -385,7 +406,7 @@ describe('TurfService: claimLoop với H3Service thật (không giả lập floo
   });
 
   let tx: { findOne: jest.Mock; find: jest.Mock; query: jest.Mock; increment: jest.Mock; update: jest.Mock };
-  let gateway: { broadcastHexClaimed: jest.Mock };
+  let gateway: { broadcastHexClaimed: jest.Mock; broadcastLeaderboardChanged: jest.Mock; broadcastTurfNotification: jest.Mock };
   let arenaRepo: { findOne: jest.Mock; manager: { query: jest.Mock } };
   let service: TurfService;
 
@@ -401,7 +422,7 @@ describe('TurfService: claimLoop với H3Service thật (không giả lập floo
       increment: jest.fn(),
       update: jest.fn(),
     };
-    gateway = { broadcastHexClaimed: jest.fn() };
+    gateway = { broadcastHexClaimed: jest.fn(), broadcastLeaderboardChanged: jest.fn(), broadcastTurfNotification: jest.fn() };
     service = new TurfService(
       { manager: { transaction: jest.fn((work) => work(tx)) } } as unknown as Repository<H3Hexagon>,
       {
@@ -419,7 +440,7 @@ describe('TurfService: claimLoop với H3Service thật (không giả lập floo
   it('vòng 18 ô biên: ghi và broadcast đủ 37 ô, gồm cả 19 ô bên trong', async () => {
     const res = await service.claimLoop(USER_ID, { boundaryH3Indexes: ring, sessionId: SESSION_ID, arenaId: ARENA_ID });
 
-    expect(tx.query.mock.calls[0][1][0]).toEqual(expected);
+    expect(tx.query.mock.calls.find(([sql]) => sql === WRITE_LOOP_EFFECTS_SQL)[1][0]).toEqual(expected);
     expect([...gateway.broadcastHexClaimed.mock.calls[0][0].claimedHexes].sort()).toEqual(expected);
     expect(res).toMatchObject({ claimedCount: 37 });
   });

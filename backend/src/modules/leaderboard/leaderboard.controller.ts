@@ -1,5 +1,6 @@
-import { Controller, Get, Query } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiQuery, ApiResponse } from '@nestjs/swagger';
+import { Controller, Get, Param, ParseUUIDPipe, Query, UseGuards } from '@nestjs/common';
+import { ApiBearerAuth, ApiTags, ApiOperation, ApiQuery, ApiResponse } from '@nestjs/swagger';
+import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { LeaderboardService } from './leaderboard.service';
 import { BaseResponseDto } from '../../common/dto/base-response.dto';
 
@@ -14,6 +15,14 @@ export class LeaderboardController {
   @ApiResponse({ status: 200, description: 'Các Trường của Cụm, cao nhất trước' })
   async getLiveScores(@Query('cluster') cluster?: string) {
     return BaseResponseDto.ok('Lấy bảng xếp hạng thành công.', await this.leaderboardService.getLiveScores(cluster || undefined));
+  }
+
+  @Get('universities/:id/top-runners')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Top 3 Sinh viên đóng góp nhiều km nhất cho Trường trong Mùa giải (chỉ tên hiển thị + km)' })
+  async getTopRunners(@Param('id', ParseUUIDPipe) id: string) {
+    return BaseResponseDto.ok('Top người chạy của Trường.', await this.leaderboardService.getTopRunners(id));
   }
 
   @Get('season')

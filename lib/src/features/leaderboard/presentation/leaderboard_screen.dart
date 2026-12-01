@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/network/university_events.dart';
 import '../../../core/permissions/notification_permission.dart';
 import '../../../core/theme/siso_theme.dart';
 import '../../auth/providers/auth_provider.dart';
@@ -31,6 +32,13 @@ class LeaderboardScreen extends ConsumerWidget {
     final myId = session is AuthSignedIn ? session.user.university?.id : null;
     // Chưa chọn Trường (mở từ màn chọn Trường): chỉ xem, không có thanh điều hướng để chạy.
     final canRun = session is AuthSignedIn && (session.user.university != null || session.user.isAdmin);
+    // Realtime: Trường nào vừa đổi km thì tải lại bảng (giữ số cũ trong lúc tải) và top người chạy của Trường đó.
+    ref.listen(leaderboardChangedProvider, (_, next) {
+      final universityId = next.valueOrNull;
+      if (universityId == null) return;
+      ref.invalidate(clusterRankProvider(cluster));
+      ref.invalidate(topRunnersProvider(universityId));
+    });
 
     // Lần đầu mở Xếp hạng: xin quyền thông báo (nhắc Ô đất sắp hết Độ bền).
     return NotificationPermissionPrompt(
@@ -160,7 +168,8 @@ class _ClusterChips extends ConsumerWidget {
   }
 }
 
-class _ScoreCard extends StatelessWidget {
+/// Thẻ một Trường; nhấn để mở / đóng top 3 người chạy của Trường đó (cập nhật realtime).
+class _ScoreCard extends StatefulWidget {
   const _ScoreCard({required this.rank, required this.score, required this.isMine});
 
   final int rank;
@@ -168,8 +177,22 @@ class _ScoreCard extends StatelessWidget {
   final bool isMine;
 
   @override
+  State<_ScoreCard> createState() => _ScoreCardState();
+}
+
+class _ScoreCardState extends State<_ScoreCard> {
+  bool _expanded = false;
+
+  @override
   Widget build(BuildContext context) {
-    return Container(
+    final rank = widget.rank;
+    final score = widget.score;
+    final isMine = widget.isMine;
+    return InkWell(
+      key: Key('score_card_${score.universityId}'),
+      borderRadius: BorderRadius.circular(16),
+      onTap: score.universityId.isEmpty ? null : () => setState(() => _expanded = !_expanded),
+      child: Container(
       padding: const EdgeInsets.all(14),
       decoration: sisoCard(
         radius: 16,
@@ -234,19 +257,83 @@ class _ScoreCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 8),
-          Text.rich(
-            TextSpan(
-              text: 'Đất ${viDecimal(score.territoryPct)}% · Km ${viDecimal(score.mileagePct)}% ',
-              children: [
-                TextSpan(
-                  text: '(${viDecimal(score.totalKm)} km)',
-                  style: const TextStyle(color: SisoColors.caption, fontWeight: FontWeight.w400),
+          Row(
+            children: [
+              Expanded(
+                child: Text.rich(
+                  TextSpan(
+                    text: 'Đất ${viDecimal(score.territoryPct)}% · Km ${viDecimal(score.mileagePct)}% ',
+                    children: [
+                      TextSpan(
+                        text: '(${viDecimal(score.totalKm)} km)',
+                        style: const TextStyle(color: SisoColors.caption, fontWeight: FontWeight.w400),
+                      ),
+                    ],
+                  ),
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: SisoColors.body),
                 ),
-              ],
-            ),
-            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: SisoColors.body),
+              ),
+              if (score.universityId.isNotEmpty)
+                Icon(_expanded ? Icons.expand_less : Icons.expand_more, size: 18, color: SisoColors.caption),
+            ],
           ),
+          if (_expanded) _TopRunners(universityId: score.universityId),
         ],
+      ),
+      ),
+    );
+  }
+}
+
+/// Top 3 Sinh viên đóng góp km cho Trường: chỉ tên hiển thị và km.
+class _TopRunners extends ConsumerWidget {
+  const _TopRunners({required this.universityId});
+
+  final String universityId;
+
+  static const _medals = [Color(0xFFE0A100), Color(0xFF9AA5AB), Color(0xFFB0703A)];
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final runners = ref.watch(topRunnersProvider(universityId));
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Container(
+        key: Key('top_runners_$universityId'),
+        padding: const EdgeInsets.only(top: 10),
+        decoration: const BoxDecoration(border: Border(top: BorderSide(color: SisoColors.divider))),
+        child: runners.when(
+          loading: () => const LinearProgressIndicator(minHeight: 2),
+          error: (_, __) => const Text('Không tải được top người chạy.', style: TextStyle(fontSize: 12)),
+          data: (list) => list.isEmpty
+              ? const Text('Mùa này Trường chưa có ai chạy.',
+                  style: TextStyle(fontSize: 12, color: SisoColors.body))
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Top người chạy Mùa này',
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: SisoColors.body)),
+                    const SizedBox(height: 6),
+                    for (final (i, r) in list.indexed)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 3),
+                        child: Row(
+                          children: [
+                            Icon(Icons.emoji_events, size: 16, color: _medals[i % _medals.length]),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(r.displayName,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                            ),
+                            Text('${viDecimal(r.km, 2)} km',
+                                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+        ),
       ),
     );
   }

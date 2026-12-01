@@ -6,6 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../../../core/constants/app_constants.dart';
+import '../../../core/network/university_events.dart';
+import '../../inbox/presentation/inbox_screen.dart';
 import '../../../core/theme/siso_theme.dart';
 import '../../auth/presentation/logout_button.dart';
 import '../../auth/providers/auth_provider.dart';
@@ -201,6 +203,12 @@ class _MapScreenState extends ConsumerState<MapScreen> with RouteAware {
     final perfOpen = ref.watch(perfPanelOpenProvider);
     final session = ref.watch(authSessionProvider);
     final campus = session is AuthSignedIn ? session.user.university : null;
+    // Realtime: Trường cùng Cụm vừa đổi km thì tải lại thanh % Đất / % Km.
+    ref.listen(leaderboardChangedProvider, (_, next) {
+      final id = next.valueOrNull;
+      final rows = ref.read(seasonRankProvider).valueOrNull ?? const [];
+      if (id != null && rows.any((r) => r.universityId == id)) ref.invalidate(seasonRankProvider);
+    });
 
     return Scaffold(
       body: Stack(
@@ -289,6 +297,10 @@ class _MapScreenState extends ConsumerState<MapScreen> with RouteAware {
                               ],
                             ),
                           ),
+                          const SizedBox(width: 8),
+                        ],
+                        if (campus != null) ...[
+                          const InboxButton(),
                           const SizedBox(width: 8),
                         ],
                         const ProfileAvatar(),

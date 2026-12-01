@@ -1,4 +1,5 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { TurfGateway } from '../realtime/turf.gateway';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -55,6 +56,8 @@ export class TelemetryService {
     @InjectRepository(GigoAuditLog)
     private readonly auditRepository: Repository<GigoAuditLog>,
     private readonly config: ConfigService,
+    /** Báo app tải lại bảng xếp hạng / top người chạy khi km đổi; thiếu (test) thì bỏ qua. */
+    @Optional() private readonly turfGateway?: TurfGateway,
   ) {}
 
   async verifyWindow(
@@ -216,7 +219,8 @@ export class TelemetryService {
    * Khoá dòng như claim-loop; ACTIVE → COMPLETED chỉ xảy ra một lần nên km không bị cộng hai lần.
    */
   async finishSession(userId: string, sessionId: string): Promise<FinishSessionResultDto> {
-    return this.sessionRepository.manager.transaction(async (tx) => {
+    let universityId: string | undefined;
+    const result = await this.sessionRepository.manager.transaction(async (tx) => {
       const session = await tx.findOne(RunningSession, {
         where: { id: sessionId, user_id: userId },
         lock: { mode: 'pessimistic_write' },
@@ -228,6 +232,7 @@ export class TelemetryService {
       await tx.increment(User, { id: userId }, 'personal_km', km);
       if (user?.university_id) {
         await tx.increment(University, { id: user.university_id }, 'total_season_km', km);
+        universityId = user.university_id;
       }
       await tx.update(RunningSession, session.id, { status: 'COMPLETED', finished_at: new Date() });
 
@@ -238,6 +243,9 @@ export class TelemetryService {
         addedKm: Number(km.toFixed(2)),
       };
     });
+    // Sau commit: app khác chỉ tải lại khi số đã được lưu.
+    if (universityId) this.turfGateway?.broadcastLeaderboardChanged(universityId);
+    return result;
   }
 
   /**
