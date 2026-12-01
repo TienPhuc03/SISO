@@ -19,6 +19,12 @@ class LeaderboardRepository {
     return data is Map ? ActiveSeason.fromJson(Map<String, dynamic>.from(data)) : null;
   }
 
+  /// Top 3 Sinh viên đóng góp nhiều km nhất cho Trường [universityId] trong Mùa giải.
+  Future<List<TopRunner>> fetchTopRunners(String universityId) async {
+    final response = await ApiClient.dio.get('/api/v1/leaderboard/universities/$universityId/top-runners');
+    return [for (final row in parseListPayload(response.data)) TopRunner.fromJson(row)];
+  }
+
   Future<List<HallOfFameEntry>> fetchHallOfFame({String? cluster}) async {
     final response = await ApiClient.dio
         .get('/api/v1/leaderboard/hall-of-fame', queryParameters: {if (cluster != null) 'cluster': cluster});

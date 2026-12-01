@@ -24,6 +24,11 @@ final clusterRankProvider = FutureProvider.autoDispose.family<List<CampusScore>,
   (ref, cluster) => ref.watch(leaderboardRepositoryProvider).fetchScores(cluster: cluster),
 );
 
+/// Top 3 người chạy của một Trường; tải khi mở thẻ Trường, tải lại khi có `leaderboard_changed`.
+final topRunnersProvider = FutureProvider.autoDispose.family<List<TopRunner>, String>(
+  (ref, universityId) => ref.watch(leaderboardRepositoryProvider).fetchTopRunners(universityId),
+);
+
 final hallOfFameProvider = FutureProvider.autoDispose.family<List<HallOfFameEntry>, String?>(
   (ref, cluster) => ref.watch(leaderboardRepositoryProvider).fetchHallOfFame(cluster: cluster),
 );

@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:siso_project/src/core/network/university_events.dart';
 import 'package:siso_project/src/core/theme/siso_theme.dart';
 import 'package:siso_project/src/features/auth/domain/auth_user.dart';
 import 'package:siso_project/src/features/auth/providers/auth_provider.dart';
@@ -42,6 +45,16 @@ class FakeLeaderboardRepository extends LeaderboardRepository {
   Future<List<HallOfFameEntry>> fetchHallOfFame({String? cluster}) async {
     if (fail) throw Exception('500');
     return champions;
+  }
+
+  /// universityId -> top người chạy; mỗi lần gọi ghi lại id.
+  Map<String, List<TopRunner>> topRunners = {};
+  final List<String> topRunnerCalls = [];
+
+  @override
+  Future<List<TopRunner>> fetchTopRunners(String universityId) async {
+    topRunnerCalls.add(universityId);
+    return topRunners[universityId] ?? const [];
   }
 }
 
@@ -119,17 +132,63 @@ void main() {
   });
 
   group('LeaderboardScreen', () {
+    late StreamController<String> leaderboardEvents;
+    setUp(() => leaderboardEvents = StreamController<String>.broadcast());
+    tearDown(() => leaderboardEvents.close());
+
     Future<void> pump(WidgetTester tester, FakeLeaderboardRepository repo, {AuthUser? user}) async {
       await tester.pumpWidget(ProviderScope(
         overrides: [
           leaderboardRepositoryProvider.overrideWithValue(repo),
           universityRepositoryProvider.overrideWithValue(FakeUniversityRepository()),
+          leaderboardChangedProvider.overrideWith((ref) => leaderboardEvents.stream),
           if (user != null) authRepositoryProvider.overrideWithValue(FakeAuthRepository()..restoredUser = user),
         ],
         child: const MaterialApp(home: LeaderboardScreen()),
       ));
       await tester.pumpAndSettle();
     }
+
+    testWidgets('nhấn thẻ Trường: hiện top 3 người chạy (tên hiển thị + km); nhấn lại thì đóng', (tester) async {
+      final repo = FakeLeaderboardRepository(scores: [
+        CampusScore.fromJson({'university_id': 'uni-uef', 'short_name': 'UEF', 'composite_power_pct': 30}),
+      ])
+        ..topRunners = {
+          'uni-uef': const [TopRunner(displayName: 'Phúc', km: 3.2), TopRunner(displayName: 'An', km: 1.05)],
+        };
+      await pump(tester, repo, user: student);
+      expect(find.byKey(const Key('top_runners_uni-uef')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('score_card_uni-uef')));
+      await tester.pumpAndSettle();
+      expect(find.text('Phúc'), findsOneWidget);
+      expect(find.text('3,20 km'), findsOneWidget);
+      expect(find.text('An'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('score_card_uni-uef')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('top_runners_uni-uef')), findsNothing);
+    });
+
+    testWidgets('realtime: leaderboard_changed của Trường đang mở thì tải lại top người chạy và bảng', (tester) async {
+      final repo = FakeLeaderboardRepository(scores: [
+        CampusScore.fromJson({'university_id': 'uni-uef', 'short_name': 'UEF', 'composite_power_pct': 30}),
+      ])
+        ..topRunners = {'uni-uef': const [TopRunner(displayName: 'Phúc', km: 3.2)]};
+      await pump(tester, repo, user: student);
+      await tester.tap(find.byKey(const Key('score_card_uni-uef')));
+      await tester.pumpAndSettle();
+      final scoreCallsBefore = repo.scoreCalls;
+
+      repo.topRunners = {'uni-uef': const [TopRunner(displayName: 'Bình', km: 5)]};
+      leaderboardEvents.add('uni-uef');
+      await tester.pumpAndSettle();
+
+      expect(find.text('Bình'), findsOneWidget);
+      expect(find.text('5,00 km'), findsOneWidget);
+      expect(repo.topRunnerCalls, ['uni-uef', 'uni-uef']);
+      expect(repo.scoreCalls, greaterThan(scoreCallsBefore));
+    });
 
     testWidgets('mặc định xem Cụm của mình; bấm chip đổi Cụm', (tester) async {
       final repo = FakeLeaderboardRepository(scores: [_score('UEF', 30)]);

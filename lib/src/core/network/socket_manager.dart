@@ -45,6 +45,15 @@ class SocketManager {
     _socket?.off('connect', callback);
   }
 
+  /// Nghe một sự kiện bất kỳ; gỡ bằng [off] với đúng [callback] đó.
+  static void on(String event, Function(dynamic) callback) {
+    _socket?.on(event, callback);
+  }
+
+  static void off(String event, Function(dynamic) callback) {
+    _socket?.off(event, callback);
+  }
+
   static void disconnect() {
     _socket?.disconnect();
   }

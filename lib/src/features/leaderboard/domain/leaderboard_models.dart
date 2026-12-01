@@ -76,6 +76,18 @@ class HallOfFameEntry {
   final double compositePct;
 }
 
+/// Một Sinh viên trong top đóng góp km của Trường (`GET /leaderboard/universities/:id/top-runners`).
+/// Chỉ có tên hiển thị và km, không có email.
+class TopRunner {
+  const TopRunner({required this.displayName, required this.km});
+
+  factory TopRunner.fromJson(Map<String, dynamic> json) =>
+      TopRunner(displayName: json['displayName'] as String? ?? 'Sinh viên ẩn danh', km: _toDouble(json['km']));
+
+  final String displayName;
+  final double km;
+}
+
 /// Mùa giải đang mở (`GET /leaderboard/season`).
 class ActiveSeason {
   const ActiveSeason({required this.number, required this.endDate, required this.endsAt});
