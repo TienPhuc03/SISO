@@ -54,7 +54,7 @@
 1. Sinh viên chọn một Phiên chạy trong Lịch sử (UC-09) hoặc kết thúc Phiên chạy.
 2. Ứng dụng gọi `GET /api/v1/telemetry/sessions/:id`.
 3. Server đọc Phiên chạy theo `id` và `user_id`, đọc các Cửa sổ trong `session_windows` theo `seq`.
-4. Server ghép Đường chạy (`buildRoute`): bỏ điểm sai số âm hoặc > 20 m, tách đoạn khi hai điểm cách nhau > 15 s, bỏ đoạn chỉ có một điểm; trả GeoJSON `MultiLineString`.
+4. Server ghép Đường chạy (`buildRoute`): bỏ điểm sai số âm hoặc > 50 m, tách đoạn khi hai điểm cách nhau > 15 s, bỏ đoạn chỉ có một điểm; trả GeoJSON `MultiLineString`.
 5. Ứng dụng vẽ Đường chạy, biểu đồ và "x/y Cửa sổ hợp lệ" (đếm `passed`).
 
 **Ngoại lệ**

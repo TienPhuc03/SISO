@@ -25,6 +25,9 @@ import 'percent_dominance_bar.dart';
 import 'perf_panel.dart';
 import 'siso_bottom_nav.dart';
 
+/// Báo cho [MapScreen] biết khi có màn khác đè lên / gỡ xuống (gắn vào `MaterialApp.navigatorObservers`).
+final mapRouteObserver = RouteObserver<ModalRoute<void>>();
+
 /// Màn hình Bản đồ Chiếm đất Liên trường (Campus Turf War)
 class MapScreen extends ConsumerStatefulWidget {
   const MapScreen({super.key, this.tileProvider});
@@ -44,7 +47,7 @@ class MapScreen extends ConsumerStatefulWidget {
   ConsumerState<MapScreen> createState() => _MapScreenState();
 }
 
-class _MapScreenState extends ConsumerState<MapScreen> {
+class _MapScreenState extends ConsumerState<MapScreen> with RouteAware {
   final MapController _mapController = MapController();
   bool _mapReady = false;
   LatLng? _userPosition;
@@ -62,7 +65,30 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   StreamSubscription<LatLng>? _positionSub;
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route != null) mapRouteObserver.subscribe(this, route);
+  }
+
+  /// Có màn đè lên (Chạy, Xếp hạng...): nhả luồng GPS của Bản đồ. geolocator chỉ giữ MỘT luồng vị trí cho cả app,
+  /// ai mở trước thì cấu hình người đó thắng; nếu Bản đồ còn giữ thì Phiên chạy dùng lại luồng không có chế độ nền
+  /// (iOS ngừng GPS khi tắt màn hình, Android không bật foreground service) và Đường chạy đứt.
+  @override
+  void didPushNext() {
+    _positionSub?.cancel();
+    _positionSub = null;
+  }
+
+  /// Quay lại Bản đồ: theo dõi vị trí tiếp (chỉ khi trước đó đã có vị trí, tức là đã có quyền).
+  @override
+  void didPopNext() {
+    if (_userPosition != null) _followPosition(ref.read(userLocationSourceProvider));
+  }
+
+  @override
   void dispose() {
+    mapRouteObserver.unsubscribe(this);
     _positionSub?.cancel();
     _holdTimer?.cancel();
     _mapController.dispose();
@@ -132,6 +158,8 @@ class _MapScreenState extends ConsumerState<MapScreen> {
 
   /// Bắt đầu nghe vị trí liên tục (một lần, sau khi đã có quyền vị trí).
   void _followPosition(UserLocationSource source) {
+    // Lấy vị trí xong mà đã có màn khác đè lên (vd. bấm Chạy ngay): không giữ luồng GPS, xem didPushNext.
+    if (ModalRoute.of(context)?.isCurrent == false) return;
     _positionSub ??= source.positionStream().listen((p) {
       if (mounted) setState(() => _userPosition = p);
     });

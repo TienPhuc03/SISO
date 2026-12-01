@@ -64,7 +64,10 @@ void main() {
           leaderboardRepositoryProvider.overrideWithValue(FakeLeaderboardRepository()),
           userLocationSourceProvider.overrideWithValue(source),
         ],
-        child: MaterialApp(home: MapScreen(tileProvider: _BlankTileProvider())),
+        child: MaterialApp(
+          navigatorObservers: [mapRouteObserver],
+          home: MapScreen(tileProvider: _BlankTileProvider()),
+        ),
       ),
     );
     await tester.pump();
@@ -233,6 +236,30 @@ void main() {
       final marker = tester.widget<MarkerLayer>(find.byType(MarkerLayer)).markers.single;
       expect(marker.point, uef);
       expect(camera(tester).center, hutech);
+    });
+
+    testWidgets('có màn đè lên (vd. Chạy): nhả luồng GPS để Phiên chạy tự mở luồng chạy nền; quay lại thì nghe tiếp',
+        (tester) async {
+      final s = await pumpMap(tester);
+      await resolve(tester, s, hutech);
+      expect(s.moves.hasListener, isTrue);
+
+      tester.state<NavigatorState>(find.byType(Navigator)).push(MaterialPageRoute<void>(builder: (_) => const Scaffold()));
+      await tester.pumpAndSettle();
+      expect(s.moves.hasListener, isFalse, reason: 'geolocator dùng chung một luồng: Bản đồ giữ thì Phiên chạy mất chế độ nền');
+
+      tester.state<NavigatorState>(find.byType(Navigator)).pop();
+      await tester.pumpAndSettle();
+      expect(s.moves.hasListener, isTrue);
+    });
+
+    testWidgets('bấm sang màn khác trước khi GPS về: không mở luồng GPS khi Bản đồ đang bị che', (tester) async {
+      final s = await pumpMap(tester);
+      tester.state<NavigatorState>(find.byType(Navigator)).push(MaterialPageRoute<void>(builder: (_) => const Scaffold()));
+      await tester.pumpAndSettle();
+
+      await resolve(tester, s, hutech);
+      expect(s.moves.hasListener, isFalse);
     });
   });
 }

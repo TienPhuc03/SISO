@@ -54,11 +54,17 @@ describe('AntiGigoService (GIGO Engine Unit Tests)', () => {
       expect(res.errorCode).toBe('ERR_202');
     });
 
-    it('nhịp đi bộ (~114 SPM) mà tốc độ chạy 3 m/s: không qua vì Nhịp bước dưới 120', () => {
-      const res = service.validateBiometrics(3.0, SCENARIOS.walking());
+    it('nhịp rất chậm (~96 SPM) mà tốc độ chạy 3 m/s: không qua vì Nhịp bước dưới 100', () => {
+      const res = service.validateBiometrics(3.0, syntheticWindow({ stepHz: 1.6, stepAmplitudeG: 0.4, noiseG: 0.05 }));
 
       expect(res.isValid).toBe(false);
       expect(res.message).toContain('Nhịp bước');
+    });
+
+    it('người chạy chậm sát ngưỡng (đi bộ nhanh ~114 SPM, 3 m/s): qua, không bị loại nhầm', () => {
+      const res = service.validateBiometrics(3.0, SCENARIOS.walking());
+
+      expect(res.isValid).toBe(true);
     });
 
     it('dưới 2,5 m/s thì không xét (đi bộ hợp lệ), nhưng vẫn trả phân tích', () => {

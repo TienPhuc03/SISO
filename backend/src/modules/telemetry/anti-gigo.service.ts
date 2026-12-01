@@ -99,17 +99,19 @@ export class AntiGigoService {
 }
 
 /**
- * Ngưỡng TẠM của Cổng Sinh trắc (SRS FR-03, ticket #7). Sẽ hiệu chỉnh bằng mẫu IMU thật
- * (ticket #9) và buổi test thực địa; giữ ở một chỗ để chỉnh không phải tìm khắp code.
+ * Ngưỡng TẠM của Cổng Sinh trắc (SRS FR-03, ticket #7). Đã nới để giảm loại nhầm người chạy thật
+ * (chưa có log IMU thật để xác nhận; cần chạy `npm run imu:analyze` khi có mẫu, ticket #9).
+ * Giữ ở một chỗ để chỉnh không phải tìm khắp code.
  */
 export const BIOMETRIC_THRESHOLDS = {
   /** Chỉ xét Cổng Sinh trắc khi tốc độ từ mức này trở lên (9 km/h). */
   minSpeedMps: 2.5,
-  minCadenceSpm: 120,
+  /** Theo khuyến nghị trong docs/research/fft-cadence.md: biên an toàn dưới 120 SPM cho sai số bước. */
+  minCadenceSpm: 100,
   /** RMS độ lớn gia tốc sau khi trừ trung bình. */
-  minAmplitudeG: 0.2,
+  minAmplitudeG: 0.15,
   /** Tỉ lệ năng lượng quanh đỉnh trên năng lượng dải 1,5–4 Hz. */
-  minPeakProminence: 0.3,
+  minPeakProminence: 0.2,
 } as const;
 
 export interface BiometricCheckResult {

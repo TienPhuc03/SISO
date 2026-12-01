@@ -7,6 +7,7 @@ import 'src/core/network/socket_manager.dart';
 import 'src/core/push/push_notifier.dart';
 import 'src/core/theme/siso_theme.dart';
 import 'src/features/auth/presentation/auth_gate.dart';
+import 'src/features/map/presentation/map_screen.dart' show mapRouteObserver;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -40,6 +41,7 @@ class SisoApp extends StatelessWidget {
       title: 'SISO - Step In Step Out',
       debugShowCheckedModeBanner: false,
       theme: buildSisoTheme(),
+      navigatorObservers: [mapRouteObserver],
       home: const AuthGate(),
     );
   }
