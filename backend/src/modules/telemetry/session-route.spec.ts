@@ -28,10 +28,12 @@ describe('buildRoute: vệt GPS của Phiên chạy thành MultiLineString', () 
     expect(buildRoute([{ gps_points: [p(0), p(15000)] }]).coordinates).toHaveLength(1);
   });
 
-  it('bỏ điểm chưa có tín hiệu (sai số âm) hoặc sai số > 20 m', () => {
-    const route = buildRoute([{ gps_points: [p(0, 1), p(1000, 2, 10.8, -1), p(2000, 3, 10.8, 25), p(3000, 4)] }]);
+  it('bỏ điểm chưa có tín hiệu (sai số âm) hoặc sai số > 50 m, giữ điểm 35 m (GPS trong hẻm)', () => {
+    const route = buildRoute([
+      { gps_points: [p(0, 1), p(1000, 2, 10.8, -1), p(2000, 3, 10.8, 60), p(3000, 4, 10.8, 35), p(4000, 5)] },
+    ]);
 
-    expect(route.coordinates).toEqual([[[1, 10.8], [4, 10.8]]]);
+    expect(route.coordinates).toEqual([[[1, 10.8], [4, 10.8], [5, 10.8]]]);
   });
 
   it('bỏ đoạn chỉ có một điểm (GeoJSON LineString cần ít nhất 2 điểm); không có điểm nào thì rỗng', () => {
@@ -70,9 +72,15 @@ describe('filterPlausiblePoints: bỏ điểm GPS nhảy nhanh hơn sức ngư�
     expect(filterPlausiblePoints([at(1000, 800), at(2000, 4)], anchor)).toEqual([at(2000, 4)]);
   });
 
-  it('bỏ điểm sai số âm hoặc > 20 m, không dùng chúng làm điểm neo', () => {
-    const pts = [at(0, 0), at(1000, 300, 50), at(2000, 6, -1), at(3000, 9)];
+  it('bỏ điểm sai số âm hoặc > 50 m, không dùng chúng làm điểm neo', () => {
+    const pts = [at(0, 0), at(1000, 300, 60), at(2000, 6, -1), at(3000, 9)];
     expect(filterPlausiblePoints(pts, null)).toEqual([at(0, 0), at(3000, 9)]);
+  });
+
+  it('GPS 1 Hz nhiễu 13 m khi chạy 1,7 m/s: vẫn giữ (không bị gate tốc độ loại hàng loạt)', () => {
+    // Điểm thật lệch 13 m mỗi giây, sai số báo cáo 15 m: gate 9 m/s cũ chỉ cho 9 m nên sẽ loại gần hết.
+    const pts = [at(0, 0, 15), at(1000, 1.7 + 13, 15), at(2000, 3.4 - 12, 15), at(3000, 5.1 + 11, 15), at(4000, 6.8, 15)];
+    expect(filterPlausiblePoints(pts, null)).toEqual(pts);
   });
 
   it('sắp theo thời gian trước khi xét; trùng thời điểm mà khác chỗ thì bỏ', () => {
