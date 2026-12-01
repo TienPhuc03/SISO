@@ -304,6 +304,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Chạy'));
     await tester.pumpAndSettle();
-    expect(find.text('Bắt đầu'), findsOneWidget);
+    // Màn Chuẩn bị chạy: luôn có "Chạy tự do" ("Chạy chiếm đất" chỉ hiện trong Đấu trường của Cụm mình).
+    expect(find.byKey(const Key('start_free_run')), findsOneWidget);
   });
 }

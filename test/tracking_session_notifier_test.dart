@@ -72,7 +72,7 @@ class FakeRepository extends TelemetryRepository {
   final claimedArenas = <String?>[];
 
   @override
-  Future<({int claimedCount, double addedKm})> claimLoop(
+  Future<LoopResult> claimLoop(
     String sessionId,
     List<String> boundary, {
     String? arenaId,
@@ -81,7 +81,8 @@ class FakeRepository extends TelemetryRepository {
     claimedBoundaries.add(boundary);
     claimedArenas.add(arenaId);
     final next = claimResponse;
-    if (next is int) return (claimedCount: next, addedKm: 0.44);
+    if (next is int) return (claimedCount: next, patrolledCount: 0, siegedCount: 0, addedKm: 0.44);
+    if (next is LoopResult) return next;
     throw next;
   }
 }
@@ -636,9 +637,9 @@ void main() {
       );
     }
 
-    Future<void> runAndStop(TrackingSessionNotifier n) async {
+    Future<void> runAndStop(TrackingSessionNotifier n, {bool claimTurf = true}) async {
       repo.responses.add(_ok(key: 'k1'));
-      n.startRun();
+      n.startRun(claimTurf: claimTurf);
       source.pos.add(const GpsFix(lat: 10.77, lng: 106.72, timestampMs: 0, accuracy: 5));
       source.win.add(_window);
       await Future<void>.delayed(Duration.zero);
@@ -657,6 +658,28 @@ void main() {
       expect(n.state.status, TrackingStatus.idle);
       expect(n.state.claimedCount, 3);
       expect(n.state.addedKm, 0.44);
+    });
+
+    test('Chạy tự do: khép vòng cũng không gọi claim-loop, chỉ finish cộng km', () async {
+      final n = withLoop(loop);
+      await runAndStop(n, claimTurf: false);
+
+      expect(repo.calls, ['verify', 'finish:sess-1']);
+      expect(n.state.claimTurf, isFalse);
+      expect(n.state.loopHexCount, 0);
+      expect(n.state.addedKm, 1.5);
+    });
+
+    test('Vòng khép có Công phá: lưu đủ số ô Chiếm / Tuần tra / Công phá', () async {
+      repo.claimResponse = (claimedCount: 1, patrolledCount: 2, siegedCount: 4, addedKm: 0.6);
+      final n = withLoop(loop);
+      await runAndStop(n);
+
+      expect(n.state.claimedCount, 1);
+      expect(n.state.patrolledCount, 2);
+      expect(n.state.siegedCount, 4);
+      expect(n.state.loopHexCount, 7);
+      expect(loopSummaryText(1, 2, 4), 'Chiếm 1 ô · Tuần tra 2 ô · Công phá 4 ô (-25 Độ bền)');
     });
 
     test('chưa khép vòng: kết thúc như Chạy tự do', () async {

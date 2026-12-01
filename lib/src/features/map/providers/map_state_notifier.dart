@@ -104,7 +104,9 @@ class MapStateNotifier extends StateNotifier<Map<String, HexCell>> {
   }
 
   /// Áp sự kiện `hex_claimed` từ WebSocket:
-  /// `{ universityId, universityCode, hexColor, claimedHexes, arenaId, claimedAt }`.
+  /// `{ universityId, universityCode, hexColor, claimedHexes, siegedHexes, arenaId, claimedAt }`.
+  /// - `claimedHexes`: Ô vừa Chiếm hoặc Tuần tra, về Trường này với Độ bền 100.
+  /// - `siegedHexes`: `[{ h3Index, shieldHp }]` Ô bị Công phá, giữ chủ cũ, chỉ giảm Độ bền.
   /// Ô chưa có trên bản đồ bị bỏ qua; payload sai định dạng bị bỏ qua.
   void applyHexClaimed(dynamic event) {
     if (!mounted || event is! Map) return;
@@ -119,13 +121,24 @@ class MapStateNotifier extends StateNotifier<Map<String, HexCell>> {
       if (h3Index is! String) continue;
       final cell = next[h3Index];
       if (cell == null) continue;
-      // Server đặt shield_hp = 100 khi chiếm (TurfService.claimLoop).
+      // Server đặt shield_hp = 100 khi Chiếm / Tuần tra (TurfService.claimLoop).
       next[h3Index] = cell.copyWith(universityId: universityId, color: color, shieldHp: 100);
       changed.add(h3Index);
     }
-    if (changed.isEmpty) return;
+    var sieged = false;
+    if (event['siegedHexes'] case final List hexes) {
+      for (final hex in hexes) {
+        if (hex is! Map || hex['h3Index'] is! String || hex['shieldHp'] is! num) continue;
+        final cell = next[hex['h3Index']];
+        if (cell == null) continue;
+        next[cell.h3Index] = cell.copyWith(shieldHp: (hex['shieldHp'] as num).toInt());
+        sieged = true;
+      }
+    }
+    if (changed.isEmpty && !sieged) return;
     state = next;
-    _claimedCells.add(changed);
+    // Chỉ nháy Ô đổi chủ / hồi Độ bền; Ô bị Công phá chỉ mờ đi theo Độ bền.
+    if (changed.isNotEmpty) _claimedCells.add(changed);
   }
 
   /// Giữ một tham chiếu cố định để gỡ đúng listener này khỏi socket khi dispose.

@@ -5,7 +5,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../../../core/errors/siso_exceptions.dart';
+import '../../leaderboard/providers/season_rank_provider.dart' show myClusterProvider;
+import '../../map/data/user_location_source.dart';
 import '../../map/domain/h3_boundary.dart';
+import '../domain/claim_zone.dart';
 import '../../map/domain/hex_cell.dart';
 import '../../map/providers/map_state_notifier.dart';
 import '../data/device_telemetry_source.dart';
@@ -57,13 +60,26 @@ class RunState {
     this.autoPaused = false,
     this.pauseExpiring = false,
     this.claimedCount,
+    this.patrolledCount,
+    this.siegedCount,
     this.claimNote,
+    this.claimTurf = true,
   });
 
   final TrackingStatus status;
 
-  /// Số ô đã chiếm khi Phiên kết thúc bằng Vòng khép; null nếu chỉ là Chạy tự do.
+  /// Số ô đã Chiếm khi Phiên kết thúc bằng Vòng khép; null nếu chỉ là Chạy tự do.
   final int? claimedCount;
+
+  /// Số ô Tuần tra (của mình, hồi Độ bền 100) / Công phá (của Trường khác, -25 Độ bền) trong Vòng khép.
+  final int? patrolledCount;
+  final int? siegedCount;
+
+  /// Tổng số ô Vòng khép đã tác động (Chiếm + Tuần tra + Công phá).
+  int get loopHexCount => (claimedCount ?? 0) + (patrolledCount ?? 0) + (siegedCount ?? 0);
+
+  /// Phiên "Chạy chiếm đất" (true) hay "Chạy tự do" (false: không xét Vòng khép, chỉ cộng km).
+  final bool claimTurf;
 
   /// Có Vòng khép nhưng server không cho chiếm (lý do, tiếng Việt); km vẫn được cộng như Chạy tự do.
   final String? claimNote;
@@ -118,11 +134,16 @@ class RunState {
     bool? autoPaused,
     bool? pauseExpiring,
     int? claimedCount,
+    int? patrolledCount,
+    int? siegedCount,
     String? claimNote,
   }) =>
       RunState(
         claimedCount: claimedCount ?? this.claimedCount,
+        patrolledCount: patrolledCount ?? this.patrolledCount,
+        siegedCount: siegedCount ?? this.siegedCount,
         claimNote: claimNote ?? this.claimNote,
+        claimTurf: claimTurf,
         paused: paused ?? this.paused,
         autoPaused: autoPaused ?? this.autoPaused,
         pauseExpiring: pauseExpiring ?? this.pauseExpiring,
@@ -194,14 +215,16 @@ class TrackingSessionNotifier extends StateNotifier<RunState> {
   /// Đang chờ gửi cửa sổ cuối và `finish`; chặn bấm Dừng/Bắt đầu chồng lên nhau.
   bool _stopping = false;
 
-  void startRun() {
+  /// [claimTurf] = false: Chạy tự do, khép vòng cũng không chiếm đất (vd. Đấu trường Cụm đã bị chiếm hết,
+  /// sát ngày đóng Mùa: dồn km cho Trường thay vì tốn thời gian Công phá).
+  void startRun({bool claimTurf = true}) {
     if (_stopping) return;
     _cancelSubscriptions();
     _resetPause();
     _signingKey = null;
     _seq = 0;
     _pauseTimedOut = false;
-    state = const RunState(status: TrackingStatus.tracking);
+    state = RunState(status: TrackingStatus.tracking, claimTurf: claimTurf);
     _speedSub = _source.speedMps.listen(_onSpeed);
     _positionSub = _source.positions.listen((fix) {
       if (mounted && state.status == TrackingStatus.tracking && !state.paused && fix.trusted) {
@@ -348,14 +371,20 @@ class TrackingSessionNotifier extends StateNotifier<RunState> {
   /// false (chưa khép, hoặc server không cho chiếm) thì kết thúc như Chạy tự do.
   Future<bool> _tryClaimLoop(String sessionId) async {
     final boundaryOf = loopBoundary;
-    if (boundaryOf == null) return false;
+    if (boundaryOf == null || !state.claimTurf) return false;
     state = state.copyWith(status: TrackingStatus.evaluatingLoop);
     try {
       final boundary = await boundaryOf(state.route);
       if (boundary == null || !mounted) return false;
       final result = await _repository.claimLoop(sessionId, boundary, arenaId: arenaOf?.call(boundary));
       if (!mounted) return true;
-      state = state.copyWith(status: TrackingStatus.idle, addedKm: result.addedKm, claimedCount: result.claimedCount);
+      state = state.copyWith(
+        status: TrackingStatus.idle,
+        addedKm: result.addedKm,
+        claimedCount: result.claimedCount,
+        patrolledCount: result.patrolledCount,
+        siegedCount: result.siegedCount,
+      );
       return true;
     } on SisoException catch (e) {
       // Vòng tự cắt, ngoài Đấu trường, lệch vệt GPS...: Phiên vẫn ACTIVE nên finish cộng km bình thường.
@@ -469,6 +498,24 @@ final telemetryWindowSourceProvider = Provider<TelemetryWindowSource>((ref) {
 });
 
 final telemetryRepositoryProvider = Provider<TelemetryRepository>((ref) => TelemetryRepository());
+
+/// Cụm của từng Đấu trường (`arenaId -> clusterCode`); tải một lần.
+final arenaClustersProvider = FutureProvider<Map<String, String>>(
+  (ref) async => arenaClustersFrom(await ref.watch(hexagonRepositoryProvider).fetchArenas()),
+);
+
+/// Màn Chuẩn bị chạy: true = đang đứng trong Đấu trường của Cụm mình (hiện "Chạy chiếm đất");
+/// false = ở ngoài (chỉ "Chạy tự do"); null = chưa lấy được vị trí.
+final claimZoneProvider = FutureProvider.autoDispose<bool?>((ref) async {
+  final myCluster = ref.watch(myClusterProvider);
+  final source = ref.watch(userLocationSourceProvider);
+  final position = await source.currentPosition() ?? await source.lastKnownPosition();
+  if (position == null) return null;
+  final clusters = await ref.watch(arenaClustersProvider.future);
+  final cell = await latLngToCell(position);
+  // Đọc sau khi có vị trí: các Ô đã được Bản đồ tải sẵn từ trước.
+  return canClaimAt(cell, ref.read(mapStateNotifierProvider), clusters, myCluster);
+});
 
 final trackingSessionNotifierProvider =
     StateNotifierProvider.autoDispose<TrackingSessionNotifier, RunState>((ref) {

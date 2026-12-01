@@ -18,6 +18,7 @@ import '../../profile/providers/profile_providers.dart';
 import '../../map/domain/hex_cell.dart' show parseHexColor;
 import '../../map/domain/play_area.dart';
 import '../data/simulated_telemetry_source.dart';
+import '../data/telemetry_repository.dart' show loopSummaryText;
 import '../providers/tracking_session_notifier.dart';
 import 'telemetry_source_picker.dart';
 
@@ -84,8 +85,8 @@ class _ActiveRunScreenState extends ConsumerState<ActiveRunScreen> {
       HapticFeedback.heavyImpact();
       Future.delayed(const Duration(milliseconds: 300), HapticFeedback.heavyImpact);
     }
-    if (previous?.claimedCount == null && (next.claimedCount ?? 0) > 0) {
-      // Chiếm đất thành công: rung 3 nhịp, khác kiểu rung khi bị loại.
+    if ((previous?.loopHexCount ?? 0) == 0 && next.loopHexCount > 0) {
+      // Vòng khép thành công (Chiếm / Tuần tra / Công phá): rung 3 nhịp, khác kiểu rung khi bị loại.
       HapticFeedback.vibrate();
       Future.delayed(const Duration(milliseconds: 250), HapticFeedback.heavyImpact);
       Future.delayed(const Duration(milliseconds: 500), HapticFeedback.heavyImpact);
@@ -121,7 +122,7 @@ class _ActiveRunScreenState extends ConsumerState<ActiveRunScreen> {
         seconds: _seconds,
         startedAt: _startedAt ?? DateTime.now(),
         avgCadence: _cadenceCount == 0 ? null : (_cadenceSum / _cadenceCount).round(),
-        claimedCount: run.claimedCount,
+        loopText: loopSummaryText(run.claimedCount ?? 0, run.patrolledCount ?? 0, run.siegedCount ?? 0),
         claimNote: run.claimNote,
       );
     }
@@ -229,16 +230,63 @@ class _ActiveRunScreenState extends ConsumerState<ActiveRunScreen> {
         _Banner.error('[${run.errorCode}] ${runErrorText(run.errorCode!, run.errorMessage ?? '')}'),
       ],
       const SizedBox(height: 20),
-      Center(
-        child: _RoundAction(
-          size: 88,
-          color: SisoColors.primary,
-          onPressed: notifier.startRun,
-          child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 52),
-        ),
+      ..._startButtons(notifier),
+    ];
+  }
+
+  /// Trong Đấu trường của Cụm mình: "Chạy chiếm đất" + "Chạy tự do". Ở ngoài (hoặc chưa rõ vị trí): chỉ "Chạy tự do".
+  List<Widget> _startButtons(TrackingSessionNotifier notifier) {
+    final zone = ref.watch(claimZoneProvider);
+    final canClaim = zone.valueOrNull == true;
+    Widget action({required Key key, required String label, required IconData icon, required Color color, required VoidCallback onPressed}) =>
+        Column(
+          children: [
+            _RoundAction(
+              key: key,
+              size: 80,
+              color: color,
+              onPressed: onPressed,
+              child: Icon(icon, color: Colors.white, size: 44),
+            ),
+            const SizedBox(height: 8),
+            Text(label, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+          ],
+        );
+    final free = action(
+      key: const Key('start_free_run'),
+      label: 'Chạy tự do',
+      icon: Icons.play_arrow_rounded,
+      color: canClaim ? SisoColors.primaryDark : SisoColors.primary,
+      onPressed: () => notifier.startRun(claimTurf: false),
+    );
+    return [
+      Row(
+        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+        children: [
+          if (canClaim)
+            action(
+              key: const Key('start_claim_run'),
+              label: 'Chạy chiếm đất',
+              icon: Icons.hexagon_outlined,
+              color: SisoColors.primary,
+              onPressed: () => notifier.startRun(claimTurf: true),
+            ),
+          free,
+        ],
       ),
       const SizedBox(height: 10),
-      const Center(child: Text('Bắt đầu', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600))),
+      Text(
+        switch (zone) {
+          AsyncData(value: true) => 'Chạy chiếm đất: khép vòng để Chiếm, Tuần tra hoặc Công phá Ô đất. '
+              'Chạy tự do: chỉ cộng km cho Trường, không tác động lên đất.',
+          AsyncData(value: false) => 'Bạn đang ở ngoài Đấu trường của Cụm mình: chỉ Chạy tự do (cộng km cho Trường).',
+          AsyncLoading() => 'Đang xác định vị trí để biết bạn có ở trong Đấu trường không...',
+          _ => 'Chưa lấy được vị trí: tạm thời chỉ Chạy tự do.',
+        },
+        key: const Key('start_mode_hint'),
+        textAlign: TextAlign.center,
+        style: const TextStyle(fontSize: 11.5, height: 1.4, color: SisoColors.caption),
+      ),
     ];
   }
 
@@ -578,6 +626,7 @@ class _LabeledAction extends StatelessWidget {
 
 class _RoundAction extends StatelessWidget {
   const _RoundAction({
+    super.key,
     required this.size,
     required this.color,
     required this.onPressed,
@@ -728,7 +777,7 @@ class _SummaryScreen extends ConsumerWidget {
     required this.seconds,
     required this.startedAt,
     this.avgCadence,
-    this.claimedCount,
+    this.loopText = '',
     this.claimNote,
   });
 
@@ -736,7 +785,9 @@ class _SummaryScreen extends ConsumerWidget {
   final int seconds;
   final DateTime startedAt;
   final int? avgCadence;
-  final int? claimedCount;
+
+  /// Kết quả Vòng khép ("Chiếm 2 ô · Công phá 1 ô"); rỗng nếu không khép vòng / Chạy tự do.
+  final String loopText;
   final String? claimNote;
 
   @override
@@ -799,7 +850,7 @@ class _SummaryScreen extends ConsumerWidget {
                   ],
                 ),
                 const SizedBox(height: 16),
-                if ((claimedCount ?? 0) > 0) ...[
+                if (loopText.isNotEmpty) ...[
                   Container(
                     key: const Key('summary_claimed'),
                     padding: const EdgeInsets.all(14),
@@ -809,8 +860,8 @@ class _SummaryScreen extends ConsumerWidget {
                         const Icon(Icons.hexagon, color: Colors.white, size: 26),
                         const SizedBox(width: 12),
                         Expanded(
-                          child: Text('Bạn đã chiếm thành công $claimedCount ô đất',
-                              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Colors.white)),
+                          child: Text('Vòng khép thành công: $loopText',
+                              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Colors.white)),
                         ),
                       ],
                     ),

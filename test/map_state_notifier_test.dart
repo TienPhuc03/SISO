@@ -149,6 +149,26 @@ void main() {
       expect(cell.shieldHp, 100);
     });
 
+    test('ô bị Công phá (siegedHexes): giữ chủ và màu cũ, chỉ giảm Độ bền', () async {
+      final notifier = await _loaded(FakeHexagonRepository(_rows()));
+      notifier.applyHexClaimed(claimed(['8a65b5600007fff']));
+      final before = notifier.state['8a65b5600007fff']!;
+
+      notifier.applyHexClaimed({
+        'universityId': 'uni-khac',
+        'hexColor': '#000000',
+        'claimedHexes': <String>[],
+        'siegedHexes': [
+          {'h3Index': '8a65b5600007fff', 'shieldHp': 75},
+        ],
+      });
+
+      final after = notifier.state['8a65b5600007fff']!;
+      expect(after.universityId, before.universityId);
+      expect(after.color, before.color);
+      expect(after.shieldHp, 75);
+    });
+
     test('ô không nằm trong sự kiện giữ nguyên', () async {
       final notifier = await _loaded(FakeHexagonRepository(_rows()));
 

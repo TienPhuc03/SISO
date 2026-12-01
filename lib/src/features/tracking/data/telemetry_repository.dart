@@ -47,9 +47,9 @@ class TelemetryRepository {
     }
   }
 
-  /// Khép vòng chiếm đất (thay cho [finishSession]): server cộng km và chiếm các ô.
-  /// Trả số ô đã chiếm và km đã cộng. Lỗi ném như [verifyWindow].
-  Future<({int claimedCount, double addedKm})> claimLoop(
+  /// Khép vòng (thay cho [finishSession]): server cộng km và tác động lên các ô.
+  /// Trả số ô Chiếm / Tuần tra / Công phá và km đã cộng. Lỗi ném như [verifyWindow].
+  Future<LoopResult> claimLoop(
     String sessionId,
     List<String> boundary, {
     String? arenaId,
@@ -61,7 +61,13 @@ class TelemetryRepository {
         if (arenaId != null) 'arenaId': arenaId,
       });
       final data = (response.data as Map)['data'] as Map;
-      return (claimedCount: (data['claimedCount'] as num).toInt(), addedKm: (data['addedKm'] as num).toDouble());
+      int count(String key) => (data[key] as num?)?.toInt() ?? 0;
+      return (
+        claimedCount: count('claimedCount'),
+        patrolledCount: count('patrolledCount'),
+        siegedCount: count('siegedCount'),
+        addedKm: (data['addedKm'] as num).toDouble(),
+      );
     } on DioException catch (e) {
       final error = parseErrorBody(e.response?.data);
       if (error != null) throw error;
@@ -69,6 +75,16 @@ class TelemetryRepository {
     }
   }
 }
+
+/// Kết quả một Vòng khép: Chiếm (Ô Trung lập hoặc Công phá về 0), Tuần tra (Ô của mình), Công phá (-25 Độ bền).
+typedef LoopResult = ({int claimedCount, int patrolledCount, int siegedCount, double addedKm});
+
+/// "Chiếm 2 ô · Tuần tra 3 ô · Công phá 1 ô", chỉ nêu tác động có xảy ra; rỗng nếu không có ô nào.
+String loopSummaryText(int claimed, int patrolled, int sieged) => [
+      if (claimed > 0) 'Chiếm $claimed ô',
+      if (patrolled > 0) 'Tuần tra $patrolled ô',
+      if (sieged > 0) 'Công phá $sieged ô (-25 Độ bền)',
+    ].join(' · ');
 
 /// HMAC-SHA256 (hex) của body. Phải khớp `signBody` ở `backend/.../telemetry-signature.ts`.
 String signTelemetryBody(String signingKey, String body) =>
