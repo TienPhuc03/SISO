@@ -188,20 +188,28 @@ class _ScoreCard extends StatelessWidget {
               const SizedBox(width: 10),
               CampusDot(color: score.color, size: 12),
               const SizedBox(width: 10),
-              Flexible(
-                child: Text(score.shortName,
-                    overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
-              ),
-              if (isMine) ...[
-                const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                  decoration: BoxDecoration(color: SisoColors.tint, borderRadius: BorderRadius.circular(99)),
-                  child: const Text('Trường của bạn',
-                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: SisoColors.primary)),
+              // Expanded (không phải Flexible + Spacer) để tên chiếm hết chỗ trống và % luôn sát lề phải.
+              Expanded(
+                child: Row(
+                  children: [
+                    Flexible(
+                      child: Text(score.shortName,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                    ),
+                    if (isMine) ...[
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(color: SisoColors.tint, borderRadius: BorderRadius.circular(99)),
+                        child: const Text('Trường của bạn',
+                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: SisoColors.primary)),
+                      ),
+                    ],
+                  ],
                 ),
-              ],
-              const Spacer(),
+              ),
+              const SizedBox(width: 8),
               Text('${viDecimal(score.compositePct)}%',
                   style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
             ],

@@ -16,6 +16,7 @@ abstract class UserLocationSource {
 
   /// Vị trí mới mỗi khi người dùng di chuyển. Chỉ gọi sau khi [currentPosition] đã trả vị trí
   /// (tức là đã có quyền). Lỗi bị bỏ qua, không bao giờ ném lỗi.
+  /// geolocator dùng chung một luồng cho cả app: phải huỷ trước khi Phiên chạy mở luồng GPS chạy nền.
   Stream<LatLng> positionStream();
 }
 
