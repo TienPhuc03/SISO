@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import * as h3 from 'h3-js';
@@ -13,6 +13,19 @@ import { TurfGateway } from '../realtime/turf.gateway';
 import { ClaimLoopDto } from './dto/claim-loop.dto';
 import { Arena } from '../../entities/arena.entity';
 import { ArenaResponseDto, HexagonResponseDto } from './dto/turf-response.dto';
+import { applyLoop, HexBefore, HexEffect, lossesByDefender } from './loop-effect';
+import { INSERT_TURF_NOTICE_SQL, noticeParams, siegeNotices, TurfNotice } from '../notifications/turf-inbox';
+import { PushService, universityTopic } from '../notifications/push.service';
+
+/** Câu báo kết quả Vòng khép, chỉ nêu những tác động có xảy ra. */
+export function loopMessage(universityName: string, claimed: number, patrolled: number, sieged: number): string {
+  const parts = [
+    claimed && `chiếm ${claimed} ô`,
+    patrolled && `tuần tra ${patrolled} ô`,
+    sieged && `công phá ${sieged} ô (-25 Độ bền)`,
+  ].filter(Boolean);
+  return `Vòng khép cho ${universityName}: ${parts.join(', ')}.`;
+}
 
 /** Màu ô trung lập; khớp CampusColors.neutralHex phía client. */
 export const NEUTRAL_HEX_COLOR = '#44FFFFFF';
@@ -30,22 +43,38 @@ const arenaNotFound = () =>
   new NotFoundException({ code: 'ERR_303', message: 'ARENA_NOT_FOUND: Không tìm thấy Đấu trường.' });
 
 /**
- * Chiếm cả lô ô trong một câu lệnh. Ô đã thuộc Đấu trường giữ nguyên `arena_id`
- * khi Vòng khép không gửi `arenaId`.
+ * Khoá các Ô của Vòng khép (theo thứ tự h3_index để hai Vòng khép chồng ô không deadlock) và đọc chủ, Độ bền
+ * hiện tại. Ô chưa có dòng thì không trả về (coi như Trung lập).
  */
-export const UPSERT_CLAIMED_HEXES_SQL = `
+export const LOCK_HEXES_SQL = `
+  SELECT h3_index, owner_university_id, shield_hp FROM public.h3_hexagons
+  WHERE h3_index = ANY($1::varchar[])
+  ORDER BY h3_index
+  FOR UPDATE`;
+
+/**
+ * Ghi kết quả đã tính ([applyLoop]) cho cả lô ô trong một câu lệnh. Ô đã thuộc Đấu trường giữ nguyên `arena_id`
+ * khi Vòng khép không gửi `arenaId`. Ô bị Công phá (`$5` = false) giữ `last_patrolled_at` của chủ cũ: Công phá
+ * không phải Tuần tra hộ, Hao mòn của chủ cũ vẫn tính tiếp.
+ */
+export const WRITE_LOOP_EFFECTS_SQL = `
   INSERT INTO public.h3_hexagons
     (h3_index, arena_id, owner_university_id, shield_hp, last_patrolled_at, updated_at)
-  SELECT unnest($1::varchar[]), $2::uuid, $3::uuid, 100, now(), now()
+  SELECT t.h3_index, $2::uuid, t.owner_university_id, t.shield_hp,
+         CASE WHEN t.refreshed THEN now() END, now()
+  FROM unnest($1::varchar[], $3::uuid[], $4::int[], $5::boolean[])
+       AS t(h3_index, owner_university_id, shield_hp, refreshed)
   ON CONFLICT (h3_index) DO UPDATE SET
     arena_id = COALESCE(EXCLUDED.arena_id, public.h3_hexagons.arena_id),
     owner_university_id = EXCLUDED.owner_university_id,
     shield_hp = EXCLUDED.shield_hp,
-    last_patrolled_at = EXCLUDED.last_patrolled_at,
+    last_patrolled_at = COALESCE(EXCLUDED.last_patrolled_at, public.h3_hexagons.last_patrolled_at),
     updated_at = EXCLUDED.updated_at`;
 
 @Injectable()
 export class TurfService {
+  private readonly logger = new Logger(TurfService.name);
+
   constructor(
     @InjectRepository(H3Hexagon)
     private readonly hexRepository: Repository<H3Hexagon>,
@@ -55,6 +84,8 @@ export class TurfService {
     private readonly arenaRepository: Repository<Arena>,
     private readonly h3Service: H3Service,
     private readonly turfGateway: TurfGateway,
+    /** Thiếu (test) hoặc tắt FCM thì chỉ ghi Hộp thư, không đẩy thông báo. */
+    @Optional() private readonly push?: PushService,
   ) {}
 
   /**
@@ -95,6 +126,7 @@ export class TurfService {
         id: a.id,
         name: a.name,
         description: a.description ?? null,
+        clusterCode: a.cluster_code ?? null,
         hexCount: await this.hexRepository.count({ where: { arena_id: a.id } }),
         boundary: a.boundary_polygon ?? null,
       })),
@@ -116,8 +148,12 @@ export class TurfService {
     const arena = await this.assertInsideArena(claimedHexIndexes, dto.arenaId);
     await this.assertSameCluster(user.university.district, arena?.cluster_code ?? PLAY_AREA_CLUSTER);
 
-    // 2. Ghi đất, Km và lịch sử phiên chạy cùng một transaction: lỗi ở bước nào cũng không để lại dữ liệu dở dang.
-    const distanceKm = await this.hexRepository.manager.transaction(async (tx) => {
+    const uni = user.university;
+    // Sắp xếp để hai Vòng khép chồng ô luôn khoá ô theo cùng thứ tự, tránh deadlock.
+    const cells = [...claimedHexIndexes].sort();
+
+    // 2. Ghi đất, Km, Hộp thư và lịch sử phiên chạy cùng một transaction: lỗi ở bước nào cũng không để lại dữ liệu dở dang.
+    const { km, effects, notices } = await this.hexRepository.manager.transaction(async (tx) => {
       // Khoá dòng Phiên chạy: hai lần gửi cùng lúc không thể cộng Km hai lần.
       const session = await tx.findOne(RunningSession, {
         where: { id: dto.sessionId, user_id: userId },
@@ -128,43 +164,77 @@ export class TurfService {
       const windows = await tx.find(SessionWindow, { where: { session_id: session.id } });
       this.assertBoundaryOnRoute(dto.boundaryH3Indexes, windows);
 
-      // Sắp xếp để hai Vòng khép chồng ô luôn khoá ô theo cùng thứ tự, tránh deadlock.
-      await tx.query(UPSERT_CLAIMED_HEXES_SQL, [
-        [...claimedHexIndexes].sort(),
+      // Chiếm Ô Trung lập, Tuần tra Ô của mình, Công phá (-25 Độ bền) Ô của Trường khác.
+      const before: HexBefore[] = (await tx.query(LOCK_HEXES_SQL, [cells])) ?? [];
+      const effects = applyLoop(cells, before, uni.id);
+      await tx.query(WRITE_LOOP_EFFECTS_SQL, [
+        effects.map((e) => e.h3Index),
         dto.arenaId || null,
-        user.university.id,
+        effects.map((e) => e.ownerId),
+        effects.map((e) => e.shieldHp),
+        effects.map((e) => e.kind !== 'sieged'),
       ]);
+
+      const notices = siegeNotices(
+        lossesByDefender(effects, uni.id),
+        { id: uni.id, shortCode: uni.short_code },
+        arena ? { id: arena.id, name: arena.name } : null,
+      );
+      for (const n of notices) await tx.query(INSERT_TURF_NOTICE_SQL, noticeParams(n));
 
       // Km lấy từ quãng đường server đã tự cộng khi kiểm định (hợp đồng #3).
       const km = session.distance_meters / 1000.0;
-      await tx.increment(University, { id: user.university.id }, 'total_season_km', km);
+      await tx.increment(University, { id: uni.id }, 'total_season_km', km);
       await tx.increment(User, { id: user.id }, 'personal_km', km);
 
       await tx.update(RunningSession, session.id, {
         status: 'COMPLETED',
         session_type: 'ARENA_LOOP',
-        hex_count: claimedHexIndexes.length,
+        hex_count: effects.length,
         finished_at: new Date(),
       });
-      return km;
+      return { km, effects, notices };
     });
 
     // 3. Chỉ broadcast sau khi đã commit, để client không đổi màu theo dữ liệu chưa được lưu.
+    const won = effects.filter((e) => e.kind !== 'sieged').map((e) => e.h3Index);
+    const sieged = effects.filter((e) => e.kind === 'sieged');
     this.turfGateway.broadcastHexClaimed({
-      universityId: user.university.id,
-      universityCode: user.university.short_code,
-      hexColor: user.university.hex_color,
-      claimedHexes: claimedHexIndexes,
+      universityId: uni.id,
+      universityCode: uni.short_code,
+      hexColor: uni.hex_color,
+      claimedHexes: won,
+      siegedHexes: sieged.map((e) => ({ h3Index: e.h3Index, shieldHp: e.shieldHp })),
       arenaId: dto.arenaId || null,
       claimedAt: new Date().toISOString(),
     });
+    this.turfGateway.broadcastLeaderboardChanged(uni.id);
+    this.announce(notices);
 
+    const count = (kind: HexEffect['kind']) => effects.filter((e) => e.kind === kind).length;
+    const claimedCount = count('claimed');
+    const patrolledCount = count('patrolled');
+    const siegedCount = sieged.length;
     return {
-      message: `Chúc mừng! Bạn đã chiếm ${claimedHexIndexes.length} ô lục giác cho ${user.university.name}!`,
-      claimedCount: claimedHexIndexes.length,
-      claimedHexes: claimedHexIndexes,
-      addedKm: Number(distanceKm.toFixed(2)),
+      message: loopMessage(uni.name, claimedCount, patrolledCount, siegedCount),
+      claimedCount,
+      patrolledCount,
+      siegedCount,
+      claimedHexes: effects.filter((e) => e.kind === 'claimed').map((e) => e.h3Index),
+      addedKm: Number(km.toFixed(2)),
     };
+  }
+
+  /** Báo Trường bị Công phá / mất đất: app đang mở tải lại Hộp thư, app đóng nhận thông báo đẩy. Lỗi không làm hỏng Vòng khép. */
+  private announce(notices: TurfNotice[]) {
+    for (const universityId of new Set(notices.map((n) => n.universityId))) {
+      this.turfGateway.broadcastTurfNotification(universityId);
+    }
+    for (const n of notices) {
+      this.push
+        ?.sendToTopic(universityTopic(n.universityId), n.title, n.body, { type: `turf_${n.kind.toLowerCase()}` })
+        .catch((e) => this.logger.error(`Gửi thông báo ${n.kind} cho trường ${n.universityId} lỗi: ${e}`));
+    }
   }
 
   /**

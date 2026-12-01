@@ -757,3 +757,25 @@ BEGIN
         ON CONFLICT (id) DO NOTHING;
     END IF;
 END $$;
+
+-- =====================================================================
+-- Hộp thư Ô đất (thông báo theo Trường: bị Công phá, bị Chiếm mất, sắp về Trung lập).
+-- Chạy riêng đoạn này trên Supabase nếu DB đã có sẵn (idempotent).
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS public.turf_notifications (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    university_id UUID NOT NULL REFERENCES public.universities(id) ON DELETE CASCADE,
+    kind VARCHAR(20) NOT NULL CHECK (kind IN ('SIEGED', 'LOST', 'EXPIRING')),
+    title VARCHAR(120) NOT NULL,
+    body TEXT NOT NULL,
+    hex_count INT NOT NULL DEFAULT 0,
+    arena_id UUID REFERENCES public.arenas(id) ON DELETE SET NULL,
+    actor_university_id UUID REFERENCES public.universities(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_turf_notifications_uni_created
+    ON public.turf_notifications (university_id, created_at DESC);
+ALTER TABLE public.turf_notifications ENABLE ROW LEVEL SECURITY;  -- không policy: chỉ backend đọc/ghi
+
+-- Mốc đã đọc Hộp thư của từng người (null = chưa đọc lần nào, tính từ created_at).
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS notifications_read_at TIMESTAMPTZ;

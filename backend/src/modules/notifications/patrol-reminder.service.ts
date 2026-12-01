@@ -1,6 +1,8 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { PushService, universityTopic } from './push.service';
+import { TurfGateway } from '../realtime/turf.gateway';
+import { expiringNotice, INSERT_TURF_NOTICE_SQL, noticeParams } from './turf-inbox';
 
 /** Ô đất về Trung lập sau 48 giờ không Tuần tra. GIỮ KHỚP với private.decay_hexagons(). */
 export const NEUTRAL_AFTER_HOURS = 48;
@@ -26,10 +28,11 @@ export class PatrolReminderService implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly dataSource: DataSource,
     private readonly push: PushService,
+    @Optional() private readonly gateway?: TurfGateway,
   ) {}
 
   onModuleInit() {
-    if (!this.push.enabled) return;
+    // Chạy cả khi tắt FCM: Hộp thư vẫn cần thông báo sắp về Trung lập.
     // shortcut: hẹn giờ trong một tiến trình; chạy nhiều instance backend thì sẽ gửi trùng, khi đó chuyển sang pg_cron hoặc hàng đợi.
     // Server tắt quá 1 giờ thì các Ô rơi vào khung lúc đó không được nhắc (chấp nhận được với lời nhắc).
     this.timer = setInterval(() => {
@@ -53,12 +56,14 @@ export class PatrolReminderService implements OnModuleInit, OnModuleDestroy {
     let sent = 0;
     for (const row of rows) {
       try {
-        await this.push.sendToTopic(
-          universityTopic(row.university_id),
-          'Ô đất sắp về Trung lập',
-          `${row.count} Ô đất của trường bạn sẽ về Trung lập trong khoảng ${REMIND_BEFORE_HOURS} giờ nữa. Tuần tra ngay để giữ đất!`,
-          { type: 'patrol_reminder', count: String(row.count) },
-        );
+        const notice = expiringNotice(row.university_id, row.count, REMIND_BEFORE_HOURS);
+        await this.dataSource.query(INSERT_TURF_NOTICE_SQL, noticeParams(notice));
+        this.gateway?.broadcastTurfNotification(row.university_id);
+        if (!this.push.enabled) continue;
+        await this.push.sendToTopic(universityTopic(row.university_id), notice.title, notice.body, {
+          type: 'patrol_reminder',
+          count: String(row.count),
+        });
         sent++;
       } catch (e) {
         // Một trường lỗi không chặn các trường còn lại

@@ -862,6 +862,6 @@ Bị khoá (`banned_until` trong tương lai) thì như "chưa chọn Trường"
 | 1 | §4, FR-03, §17, WF03 | Mô tả Cổng Sinh trắc bằng Zero-Crossing; code (`gait-analyzer.ts`) dùng FFT 256 điểm + Hann + nội suy parabol, loại sau 2 Cửa sổ liên tiếp. Nguồn đúng: `docs/report/module4_biometric_gate.md`. |
 | 2 | §7, FR-04, WF04 | Mô tả kiểm định FFT ngay khi `claim-loop`; code kiểm định từng Cửa sổ ở `POST /telemetry/verify`. App Flutter hiện chưa gọi `claim-loop` (mọi Phiên chạy kết thúc như Chạy tự do). |
 | 3 | §19 | Trộn bước xử lý với trạng thái; `running_sessions.status` chỉ có `ACTIVE`, `REJECTED`, `COMPLETED`. |
-| 4 | §20 | Chưa có Công phá (−25 Độ bền) và Tuần tra theo GLOSSARY. |
+| 4 | §20 | Sơ đồ trạng thái §20 chưa vẽ Công phá; code đã có (`turf/loop-effect.ts`): Ô Trường khác −25 Độ bền mỗi Vòng khép, về 0 thì bị Chiếm; Ô của mình được Tuần tra về 100. Trường bị Công phá / mất đất nhận thông báo trong Hộp thư Ô đất (`turf_notifications`). |
 | 5 | §8 | Đánh số UC-03 / UC-04 lệch Timeline v3. |
 | 6 | Tên file | Còn `..._BINH_THANH`; giữ để không gãy liên kết. |

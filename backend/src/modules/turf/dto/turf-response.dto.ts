@@ -44,6 +44,9 @@ export class ArenaResponseDto {
   @ApiProperty({ example: 'Quần thể công viên ven sông Central Park', nullable: true })
   description: string | null;
 
+  @ApiProperty({ example: 'NORTH', nullable: true, description: 'Cụm của Đấu trường; chỉ Sinh viên cùng Cụm tác động được Ô đất' })
+  clusterCode: string | null;
+
   @ApiProperty({ example: 25, description: 'Số ô đếm thật trong h3_hexagons' })
   hexCount: number;
 
